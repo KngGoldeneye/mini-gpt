@@ -79,10 +79,7 @@ if use_amp and runtime.is_native_tpu(dev) and not runtime.autocast_works("tpu", 
     use_amp = False
 if not use_amp:
     amp_ctx = contextlib.nullcontext
-elif on_xla:
-    import torch_xla.amp
-    amp_ctx = lambda: torch_xla.amp.autocast(dev, dtype=torch.bfloat16)
-else:
+else:                                            # device_type is "cuda", "xla" or "tpu"
     amp_ctx = lambda: torch.autocast(device_type=dev.type, dtype=amp_dtype)
 # float16 needs loss scaling to keep small gradients from underflowing; bfloat16 doesn't
 scaler = torch.amp.GradScaler(dev.type, enabled=True) if use_amp and amp_dtype == torch.float16 else None

@@ -50,10 +50,13 @@ def rope_tables(head_dim, length, base=10000.0, device=None):
 
 
 def apply_rope(x, cos, sin):
-    """Rotate-half RoPE. x: (B, heads, T, head_dim); cos/sin: (T, head_dim/2)."""
-    h = x.shape[-1] // 2
+    """Rotate-half RoPE. x: (B, heads, T, head_dim); cos/sin: (T, head_dim/2).
+    Computed in float32 and returned in x's dtype, so under bfloat16/float16 autocast
+    queries and keys keep the same dtype as values (attention requires it)."""
+    dtype, h = x.dtype, x.shape[-1] // 2
+    x = x.float()
     x1, x2 = x[..., :h], x[..., h:]
-    return torch.cat([x1 * cos - x2 * sin, x1 * sin + x2 * cos], dim=-1)
+    return torch.cat([x1 * cos - x2 * sin, x1 * sin + x2 * cos], dim=-1).to(dtype)
 
 
 class CausalSelfAttention(nn.Module):
@@ -118,6 +121,14 @@ class GPT(nn.Module):
         for name, p in self.named_parameters():          # scaled init for residual outputs
             if name.endswith("proj.weight") or name.endswith("w2.weight"):
                 nn.init.normal_(p, std=0.02 / (2 * cfg.n_layer) ** 0.5)
+
+    def _apply(self, fn, *args, **kwargs):
+        # Moving a module to some devices (PyTorch/XLA in particular) copies each
+        # parameter separately, which silently unties the shared embedding/output
+        # weight. Re-tie it after every .to() / .cuda() / .half() and the like.
+        super()._apply(fn, *args, **kwargs)
+        self.head.weight = self.tok_emb.weight
+        return self
 
     @staticmethod
     def _init(m):
