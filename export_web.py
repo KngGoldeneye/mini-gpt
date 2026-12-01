@@ -81,11 +81,13 @@ if __name__ == "__main__":
     ap.add_argument("tokenizer", nargs="?", help="tokenizer (default: <out_dir>/tokenizer.json)")
     ap.add_argument("--out_dir", default=None, help="training output folder (default: checkpoints)")
     ap.add_argument("--data_dir", default=None, help="folder with val.txt for the quality check (default: data)")
+    ap.add_argument("--web_dir", default=None, help="where to write model.json + model.bin (default: web/)")
     a = ap.parse_args()
     d = runtime.out_dir(a.out_dir, create=False)
     ckpt = a.ckpt or os.path.join(d, "model.pt")
     tok_path = a.tokenizer or os.path.join(d, "tokenizer.json")
     val_path = os.path.join(runtime.data_dir(a.data_dir), "val.txt")
+    WEB = os.path.abspath(a.web_dir) if a.web_dir else WEB
     os.makedirs(WEB, exist_ok=True)
     ck = torch.load(ckpt, map_location="cpu")
     tensors, blob, deq = export(ck)
@@ -96,7 +98,7 @@ if __name__ == "__main__":
     json.dump(meta, open(os.path.join(WEB, "model.json"), "w"))
     open(os.path.join(WEB, "model.bin"), "wb").write(blob)
     n = sum(v.numel() for k, v in ck["model"].items() if k != "head.weight")
-    print(f"exported {n:,} weights from step {ck['step']} -> web/model.bin {len(blob) / 1e6:.2f} MB "
+    print(f"exported {n:,} weights from step {ck['step']} -> {os.path.join(WEB, 'model.bin')} {len(blob) / 1e6:.2f} MB "
           f"(float32 would be {n * 4 / 1e6:.1f} MB)")
     if os.path.exists(val_path):
         a, b, agree = compare(ck, deq, tok_path, val_path)

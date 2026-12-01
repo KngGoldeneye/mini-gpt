@@ -5,6 +5,7 @@ Uses the same int8-dequantised weights the browser loads, so the JavaScript
 engine should match to float32 rounding error.
 
   python tests/make_ref.py tests/ref.json
+  MINI_GPT_OUT_DIR=/path/to/run python tests/make_ref.py /tmp/ref.json   # another checkpoint
 """
 import json, os, sys, torch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

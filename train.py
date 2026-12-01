@@ -1,5 +1,6 @@
 """
-Train Mini-GPT v2 on <data_dir>/train.txt, evaluate on <data_dir>/val.txt.
+Train Mini-GPT on <data_dir>/train.txt, evaluate on <data_dir>/val.txt.
+Defaults are the v3 model (8 layers, 8 heads, d_model 384, 4,096 BPE merges, ~15.8M params).
 
   python train.py                                # local: data/ -> checkpoints/
   python train.py --iters 3000 --lr 8e-4
@@ -43,11 +44,12 @@ p.add_argument("--short_block", type=int, default=256,
                help="train at this shorter context first (faster on CPU), then switch to --block_size")
 p.add_argument("--short_frac", type=float, default=0.7,
                help="fraction of steps at --short_block; 0 trains at full context throughout")
-p.add_argument("--n_layer", type=int, default=6)
-p.add_argument("--n_head", type=int, default=6)
-p.add_argument("--n_embd", type=int, default=288)
-p.add_argument("--mlp_hidden", type=int, default=576)
-p.add_argument("--merges", type=int, default=3000)
+p.add_argument("--n_layer", type=int, default=8)
+p.add_argument("--n_head", type=int, default=8)
+p.add_argument("--n_embd", type=int, default=384)
+p.add_argument("--mlp_hidden", type=int, default=1024)
+p.add_argument("--merges", type=int, default=4096)
+p.add_argument("--compile", action="store_true", help="torch.compile the model (faster on GPU)")
 p.add_argument("--eval_every", type=int, default=100)
 p.add_argument("--save_every", type=int, default=None, help="steps between last.pt saves (default: eval_every)")
 p.add_argument("--eval_windows", type=int, default=128, help="fixed validation windows per eval")
@@ -127,13 +129,14 @@ def evaluate(model):
 # ---------- model ----------
 cfg = GPTConfig(vocab_size=len(tok), block_size=T, n_layer=args.n_layer, n_head=args.n_head,
                 n_embd=args.n_embd, mlp_hidden=args.mlp_hidden, dropout=args.dropout)
-model = GPT(cfg).to(dev)
-opt = model.configure_optimizer(args.lr, args.weight_decay)
+raw_model = GPT(cfg).to(dev)          # checkpoints always come from the uncompiled module
+opt = raw_model.configure_optimizer(args.lr, args.weight_decay)
+model = raw_model
 start_it, best, bad, rewarm_until, from_last = 0, float("inf"), 0, 0, False
 if args.resume:
     if os.path.exists(path("last.pt")):                      # exact resume
         ck = torch.load(path("last.pt"), map_location=dev)
-        model.load_state_dict(ck["model"])
+        raw_model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
         if ck.get("scaler") and use_amp:
             scaler.load_state_dict(ck["scaler"])
@@ -142,7 +145,7 @@ if args.resume:
         note = "from last.pt with optimizer state"
     elif os.path.exists(path("model.pt")):                   # resume from the best weights only
         ck = torch.load(path("model.pt"), map_location=dev)
-        model.load_state_dict(ck["model"])
+        raw_model.load_state_dict(ck["model"])
         start_it, best = ck["step"] + 1, ck["val_loss"]
         if os.path.exists(path("optim.pt")):
             opt.load_state_dict(torch.load(path("optim.pt"), map_location=dev))
@@ -153,7 +156,9 @@ if args.resume:
     else:
         raise SystemExit(f"--resume: no last.pt or model.pt in {OUT}")
     print(f"resuming at step {start_it} {note}; best val loss so far {best:.3f}")
-print(f"model: {model.num_params() / 1e6:.2f}M parameters | {args.n_layer} layers, {args.n_head} heads, "
+if args.compile:
+    model = torch.compile(raw_model)
+print(f"model: {raw_model.num_params() / 1e6:.2f}M parameters | {args.n_layer} layers, {args.n_head} heads, "
       f"d_model {args.n_embd}, SwiGLU {args.mlp_hidden}, context {T}, RoPE + RMSNorm")
 print(f"one epoch = {len(train_ids) // (B * T)} steps; validating on {n_win * T:,} tokens at context {T}")
 if short_until:
@@ -174,7 +179,7 @@ def lr_at_schedule(it):
 
 
 def save_last(it):
-    runtime.atomic_save({**checkpoint_dict(model, it, best), "optimizer": opt.state_dict(),
+    runtime.atomic_save({**checkpoint_dict(raw_model, it, best), "optimizer": opt.state_dict(),
                          "scaler": scaler.state_dict() if use_amp else None,
                          "best_val_loss": best, "bad_evals": bad, "args": vars(args)}, path("last.pt"))
 
@@ -200,7 +205,7 @@ for it in range(start_it, args.iters + 1):
         mark = ""
         if va < best:
             best, bad, mark = va, 0, "  * best saved"
-            runtime.atomic_save(checkpoint_dict(model, it, va), path("model.pt"))
+            runtime.atomic_save(checkpoint_dict(raw_model, it, va), path("model.pt"))
         else:
             bad += 1
         print(f"step {it:5d} | train {tr:.3f} | val {va:.3f} | val ppl {math.exp(va):7.2f} "
@@ -221,11 +226,11 @@ for it in range(start_it, args.iters + 1):
     opt.zero_grad(set_to_none=True)
     scaler.scale(loss).backward()
     scaler.unscale_(opt)
-    torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+    torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
     scaler.step(opt)
     scaler.update()
 
 save_last(it - 1)                                # every step before `it` has been applied
-runtime.atomic_save(checkpoint_dict(model, it, best), path("final.pt"))
+runtime.atomic_save(checkpoint_dict(raw_model, it, best), path("final.pt"))
 print(f"{'stopped early' if stopped_early else 'finished'} at step {it}. best val loss {best:.3f} "
       f"(perplexity {math.exp(best):.2f}) in {path('model.pt')}; final weights in {path('final.pt')}")

@@ -1,8 +1,12 @@
 # mini-gpt: a small GPT trained from scratch
 
-A 5.9M-parameter transformer language model in PyTorch, with a hand-written BPE
-tokenizer, trained from scratch on Python code and writing about Python, and
-runnable entirely in the browser.
+A small transformer language model in PyTorch, with a hand-written BPE tokenizer,
+trained from scratch on Python code and writing about Python, and runnable
+entirely in the browser.
+
+The website currently runs **v2** (5.9M parameters, trained on a Colab T4,
+validation perplexity 24.2). The code defaults to **v3** (15.8M parameters, 36 MB
+of training data), which is trained on Colab with [`colab_setup.md`](colab_setup.md).
 
 **Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
 
@@ -10,8 +14,8 @@ The web demo runs the trained model in plain JavaScript, with no server. Type a
 prompt and watch it write one token at a time, then click any token to see:
 - the next-token probabilities, before and after repetition penalty,
   temperature, top-k and top-p, with labels on the tokens each setting changed
-- what each of the 36 attention heads (6 layers x 6 heads) looked at when it
-  chose that token
+- what each attention head (6 x 6 for v2, 8 x 8 for v3) looked at when it chose
+  that token
 - how your prompt was split into BPE tokens, live as you type
 - which tokens have slid out of the 512-token context window on long runs
 
@@ -19,29 +23,33 @@ prompt and watch it write one token at a time, then click any token to see:
 
 | File | What it does |
 |---|---|
-| `prepare_data.py` | Builds `data/train.txt` / `data/val.txt`: ~6 MB, de-duplicated, half code and half prose |
-| `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (3,000 merges, vocab 3,096) |
+| `prepare_data.py` | Downloads 42 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~36 MB, de-duplicated, half code and half prose |
+| `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
 | `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; CUDA float16 mixed precision |
 | `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty |
-| `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`, 6 MB) and checks the quality loss |
+| `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
 | `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript |
 | `tests/` | JavaScript vs PyTorch parity check, sliding-window test, preset-prompt benchmark |
 | `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
 | `legacy/rnn_numpy.py` | The original character-level NumPy RNN |
 
-### Model (v2)
+### Models
 
-| | |
-|---|---|
-| Parameters | 5.87M |
-| Layers / heads / width | 6 / 6 / 288, SwiGLU hidden size 576 |
-| Positions | RoPE (rotary), so the browser can slide the context window without recomputing |
-| Normalisation | RMSNorm, pre-norm |
-| Embeddings | tied input/output, no biases anywhere |
-| Context | 512 tokens (trained at 256 for the first 70% of steps, then 512) |
-| Vocabulary | 3,096 BPE tokens, about 3.4 characters per token |
+| | v2 (on the website) | v3 (code default) |
+|---|---|---|
+| Parameters | 5.87M | 15.77M |
+| Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 |
+| SwiGLU hidden size | 576 | 1,024 |
+| Vocabulary | 3,096 (3,000 merges) | 4,192 (4,096 merges), 3.5 characters per token |
+| Training data | 6 MB | 36 MB (10.2M tokens) |
+| Browser weights (int8) | 6.0 MB | 15.9 MB |
+
+Both use RoPE (so the browser can slide the context window without recomputing),
+pre-norm RMSNorm, SwiGLU, tied input/output embeddings, no biases, and a 512-token
+context. `web/gpt.js` reads the sizes from `web/model.json`, so either model runs
+in the same page.
 
 ## Quick start
 
@@ -57,14 +65,16 @@ python generate.py -i                                               # interactiv
 ## Rebuild from scratch
 
 ```bash
-git clone --depth 1 https://github.com/TheAlgorithms/Python algos   # MIT licensed
-git clone --depth 1 https://github.com/python/peps peps             # public domain
-git clone --depth 1 --filter=blob:none --sparse https://github.com/python/cpython
-(cd cpython && git sparse-checkout set Doc/tutorial Doc/howto Doc/faq Doc/library Doc/reference)
-python prepare_data.py algos peps/peps cpython/Doc    # stdlib code comes from your Python install
-python train.py                                       # saves checkpoints/model.pt + tokenizer.json
-python export_web.py                                  # updates the web demo
+python prepare_data.py --download   # ~1 minute: fetch pinned sources, build data/ (~36 MB)
+python train.py                     # saves checkpoints/model.pt + tokenizer.json (use a GPU for v3)
+python export_web.py                # updates the web demo
 ```
+
+The training data is built rather than stored in git. Every source is pinned to
+an exact git commit or PyPI release with its SHA-256, and the build is
+deterministic: it should print `sha256: train.txt eb017879e2c46860, val.txt
+9cef0d5d47f34840`. Sources are cached in `.cache/sources`; `data/manifest.json`
+records what went in.
 
 If training is interrupted, `python train.py --resume` (with the same flags)
 continues from the last saved checkpoint on the same schedule.
@@ -106,6 +116,13 @@ Then open http://localhost:8000.
 
 ## Results
 
+v3 has not been trained yet (it needs a GPU; see `colab_setup.md`). Its code
+path is tested end to end on CPU: data build, tokenizer, training, resume,
+int8 export, and the JavaScript engine matching PyTorch on v3-sized weights.
+
+v2 on a Colab T4 reached validation perplexity 24.2 (loss 3.186, step 2,900).
+The CPU run below was the first v2 training.
+
 Trained for 1,600 steps (13M tokens, about 8 passes over the data) on 4 CPU
 cores in about an hour of compute. Validation loss was still falling at the end.
 
@@ -133,9 +150,13 @@ and paragraphs drift off topic. That needs far more data and parameters than a
 CPU can train in an hour.
 
 ## Data sources
-- Code: [TheAlgorithms/Python](https://github.com/TheAlgorithms/Python) (MIT License)
-  and the Python standard library (PSF License)
-- Prose: the official [Python documentation](https://docs.python.org/3/) (PSF License)
-  and [Python Enhancement Proposals](https://github.com/python/peps) (public domain / CC0)
 
-See `THIRD_PARTY_NOTICES.md` for the full license texts.
+- Code: the CPython 3.14 standard library (PSF), [TheAlgorithms/Python](https://github.com/TheAlgorithms/Python)
+  (MIT), and 39 MIT/BSD libraries including Django, SQLAlchemy, SymPy, NetworkX,
+  Flask, Click, Jinja2, Werkzeug, pytest, mypy, Sphinx, Pygments, IPython and Twisted
+  (each capped at 0.9 MB so none dominates)
+- Prose: the CPython documentation (PSF), every PEP (public domain / CC0), and the
+  documentation shipped with those libraries
+
+The full list with versions, and every licence text, is in `THIRD_PARTY_NOTICES.md`
+(generated with `python prepare_data.py --notices`).

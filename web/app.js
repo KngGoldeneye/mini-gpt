@@ -11,7 +11,7 @@ const els = {
   bars: $("bars"), heads: $("heads"), attnCtx: $("attn-ctx"), headsNote: $("heads-note"),
 };
 const TOP_N = 12;            // rows shown in the probability chart
-const KEEP_ATTENTION = 600;  // keep attention maps for the most recent tokens only
+const KEEP_ATTENTION = 400;  // keep attention maps for the most recent tokens only (64 heads x 512 each for v3)
 const DELAY = { slow: 650, normal: 60, fast: 0 };
 
 let model, tok;

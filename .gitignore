@@ -8,3 +8,7 @@ checkpoints/optim.pt
 checkpoints/last.pt
 checkpoints/final.pt
 checkpoints/.tmp-*
+.cache/
+data/manifest.json
+data/train.txt
+data/val.txt

@@ -3,17 +3,21 @@
 //
 //   python tests/make_ref.py tests/ref.json
 //   node tests/parity.mjs tests/ref.json
+//   node tests/parity.mjs /tmp/ref.json /path/to/web_dir    # a model exported with --web_dir
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GPT, sample } from "../web/gpt.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const meta = JSON.parse(fs.readFileSync(path.join(root, "web/model.json")));
-const b = fs.readFileSync(path.join(root, "web/model.bin"));
+const webDir = process.argv[3] ? path.resolve(process.argv[3]) : path.join(root, "web");
+const meta = JSON.parse(fs.readFileSync(path.join(webDir, "model.json")));
+const b = fs.readFileSync(path.join(webDir, "model.bin"));
 let t0 = performance.now();
 const m = new GPT(meta, b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
-console.log(`loaded ${m.numParams().toLocaleString()} weights (step ${meta.step}) in ${(performance.now() - t0).toFixed(0)} ms`);
+const c = m.cfg;
+console.log(`loaded ${m.numParams().toLocaleString()} weights (step ${meta.step}; ${c.n_layer} layers, ${c.n_head} heads, ` +
+            `d_model ${c.n_embd}, SwiGLU ${c.mlp_hidden}, vocab ${c.vocab_size}) in ${(performance.now() - t0).toFixed(0)} ms`);
 
 // 1. parity with PyTorch
 const ref = JSON.parse(fs.readFileSync(process.argv[2] || path.join(root, "tests/ref.json")));
