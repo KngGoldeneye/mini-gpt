@@ -4,3 +4,5 @@ checkpoints/train.log
 algos/
 peps/
 tests/ref.json
+checkpoints/model.pt
+checkpoints/train.log
