@@ -3,6 +3,7 @@ Train Mini-GPT v2 on data/train.txt, evaluate on data/val.txt.
 
   python train.py                       # defaults below
   python train.py --iters 3000 --lr 8e-4
+  python train.py --reuse_tokenizer --resume   # continue after an interruption
 
 Saves the best checkpoint by validation loss to checkpoints/model.pt,
 the tokenizer to checkpoints/tokenizer.json, and the train/val loss and
@@ -35,6 +36,9 @@ p.add_argument("--eval_every", type=int, default=100)
 p.add_argument("--eval_windows", type=int, default=128, help="fixed validation windows per eval")
 p.add_argument("--patience", type=int, default=5, help="evals without improvement before stopping")
 p.add_argument("--reuse_tokenizer", action="store_true", help="load checkpoints/tokenizer.json")
+p.add_argument("--resume", action="store_true",
+               help="continue from checkpoints/model.pt (+ optim.pt if present) on the same schedule")
+p.add_argument("--rewarm", type=int, default=50, help="LR re-warmup steps when resuming without optimizer state")
 args = p.parse_args()
 
 torch.manual_seed(1337)
@@ -94,6 +98,18 @@ cfg = GPTConfig(vocab_size=len(tok), block_size=T, n_layer=args.n_layer, n_head=
                 n_embd=args.n_embd, mlp_hidden=args.mlp_hidden, dropout=args.dropout)
 model = GPT(cfg)
 opt = model.configure_optimizer(args.lr, args.weight_decay)
+start_it, best, rewarm_until = 0, float("inf"), 0
+if args.resume:
+    ck = torch.load("checkpoints/model.pt", map_location="cpu")
+    model.load_state_dict(ck["model"])
+    start_it, best = ck["step"] + 1, ck["val_loss"]
+    if os.path.exists("checkpoints/optim.pt"):
+        opt.load_state_dict(torch.load("checkpoints/optim.pt", map_location="cpu"))
+        note = "with optimizer state"
+    else:
+        rewarm_until = start_it + args.rewarm
+        note = f"without optimizer state (re-warming LR over {args.rewarm} steps)"
+    print(f"resuming from step {ck['step']} (val loss {best:.3f}) {note}")
 print(f"model: {model.num_params() / 1e6:.2f}M parameters | {args.n_layer} layers, {args.n_head} heads, "
       f"d_model {args.n_embd}, SwiGLU {args.mlp_hidden}, context {T}, RoPE + RMSNorm")
 print(f"one epoch = {len(train_ids) // (B * T)} steps; validating on {n_win * T:,} tokens at context {T}")
@@ -102,6 +118,12 @@ if short_until:
 
 
 def lr_at(it):
+    if it < rewarm_until:                        # fresh Adam moments after a resume: ease back in
+        return lr_at_schedule(it) * (it - start_it + 1) / args.rewarm
+    return lr_at_schedule(it)
+
+
+def lr_at_schedule(it):
     if it < args.warmup:
         return args.lr * (it + 1) / args.warmup
     prog = min(1.0, (it - args.warmup) / max(1, args.iters - args.warmup))
@@ -109,20 +131,26 @@ def lr_at(it):
 
 
 # ---------- train ----------
-log = open("checkpoints/losses.csv", "w")
-log.write("step,train_loss,val_loss,val_ppl,lr\n")
-best, bad, t0 = float("inf"), 0, time.time()
-for it in range(args.iters + 1):
+if args.resume and os.path.exists("checkpoints/losses.csv"):
+    kept = [l for l in open("checkpoints/losses.csv").read().splitlines()[1:] if int(l.split(",")[0]) < start_it]
+    log = open("checkpoints/losses.csv", "w")
+    log.write("step,train_loss,val_loss,val_ppl,lr\n" + "".join(l + "\n" for l in kept))
+else:
+    log = open("checkpoints/losses.csv", "w")
+    log.write("step,train_loss,val_loss,val_ppl,lr\n")
+bad, t0 = 0, time.time()
+for it in range(start_it, args.iters + 1):
     lr = lr_at(it)
     for g in opt.param_groups:
         g["lr"] = lr
-    if it % args.eval_every == 0 or it == args.iters:
+    if (it % args.eval_every == 0 and it >= start_it) or it == args.iters:
         tr, va = evaluate(model)
         log.write(f"{it},{tr:.4f},{va:.4f},{math.exp(va):.2f},{lr:.6f}\n"); log.flush()
         mark = ""
         if va < best:
             best, bad, mark = va, 0, "  * saved"
             torch.save(checkpoint_dict(model, it, va), "checkpoints/model.pt")
+            torch.save(opt.state_dict(), "checkpoints/optim.pt")   # for exact resumes (not in git)
         else:
             bad += 1
         print(f"step {it:5d} | train {tr:.3f} | val {va:.3f} | val ppl {math.exp(va):7.2f} "
@@ -130,7 +158,7 @@ for it in range(args.iters + 1):
         if bad >= args.patience:
             print(f"early stop: val loss has not improved for {bad} evals")
             break
-    if it == short_until and short_until:
+    if it == short_until and short_until and it > start_it:
         print(f"step {it:5d} | switching to the full {T}-token context", flush=True)
     x, y = get_batch(args.short_block if it < short_until else T)
     _, loss = model(x, y)
