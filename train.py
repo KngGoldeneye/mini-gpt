@@ -8,7 +8,8 @@ Defaults are the v3 model (8 layers, 8 heads, d_model 384, 4,096 BPE merges, ~15
   python train.py --out_dir /content/drive/MyDrive/tiny_model   # e.g. Google Colab
 
 Paths and device come from runtime.py: --data_dir / MINI_GPT_DATA_DIR,
---out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > mps > cpu).
+--out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > tpu > mps > cpu).
+Mixed precision: float16 + gradient scaling on CUDA, bfloat16 on TPU (PyTorch/XLA).
 
 Everything is written to the output directory as training goes, so a
 disconnect loses at most --save_every steps:
@@ -28,9 +29,9 @@ from model import GPT, GPTConfig, checkpoint_dict
 p = argparse.ArgumentParser()
 p.add_argument("--data_dir", default=None, help="folder with train.txt and val.txt (default: data)")
 p.add_argument("--out_dir", default=None, help="folder for checkpoints, tokenizer, logs (default: checkpoints)")
-p.add_argument("--device", default=None, help="auto (default), cuda, mps or cpu")
+p.add_argument("--device", default=None, help="auto (default), cuda, tpu, mps or cpu")
 p.add_argument("--amp", choices=["auto", "on", "off"], default="auto",
-               help="float16 mixed precision; auto = on for CUDA only")
+               help="mixed precision: float16 on CUDA, bfloat16 on TPU; auto = on for CUDA and TPU")
 p.add_argument("--iters", type=int, default=1600)
 p.add_argument("--batch_size", type=int, default=16)
 p.add_argument("--block_size", type=int, default=512)
@@ -49,7 +50,7 @@ p.add_argument("--n_head", type=int, default=8)
 p.add_argument("--n_embd", type=int, default=384)
 p.add_argument("--mlp_hidden", type=int, default=1024)
 p.add_argument("--merges", type=int, default=4096)
-p.add_argument("--compile", action="store_true", help="torch.compile the model (faster on GPU)")
+p.add_argument("--compile", action="store_true", help="torch.compile the model (faster on GPU; ignored on TPU)")
 p.add_argument("--eval_every", type=int, default=100)
 p.add_argument("--save_every", type=int, default=None, help="steps between last.pt saves (default: eval_every)")
 p.add_argument("--eval_windows", type=int, default=128, help="fixed validation windows per eval")
@@ -69,11 +70,22 @@ if dev.type == "cpu":
     torch.set_num_threads(os.cpu_count())
 if dev.type == "cuda":
     torch.backends.cuda.matmul.allow_tf32 = True     # faster matmuls on Ampere+ (no effect on T4)
-use_amp = args.amp == "on" or (args.amp == "auto" and dev.type == "cuda")
-amp_ctx = (lambda: torch.autocast(device_type=dev.type, dtype=torch.float16)) if use_amp else contextlib.nullcontext
-scaler = torch.amp.GradScaler(dev.type, enabled=use_amp)
+on_xla = runtime.is_xla(dev)
+use_amp = args.amp == "on" or (args.amp == "auto" and (dev.type == "cuda" or on_xla))
+amp_dtype = torch.bfloat16 if on_xla else torch.float16
+if not use_amp:
+    amp_ctx = contextlib.nullcontext
+elif on_xla:
+    import torch_xla.amp
+    amp_ctx = lambda: torch_xla.amp.autocast(dev, dtype=torch.bfloat16)
+else:
+    amp_ctx = lambda: torch.autocast(device_type=dev.type, dtype=amp_dtype)
+# float16 needs loss scaling to keep small gradients from underflowing; bfloat16 doesn't
+scaler = torch.amp.GradScaler(dev.type, enabled=True) if use_amp and amp_dtype == torch.float16 else None
+xm = runtime.xla() if on_xla else None
 path = lambda name: os.path.join(OUT, name)
-print(f"device: {runtime.describe(dev)}{' + float16 mixed precision' if use_amp else ''}")
+precision = f" + {'bfloat16' if amp_dtype == torch.bfloat16 else 'float16'} mixed precision" if use_amp else ""
+print(f"device: {runtime.describe(dev)}{precision}")
 print(f"data: {DATA}\noutput: {OUT}")
 
 # ---------- tokenizer + data ----------
@@ -135,20 +147,22 @@ model = raw_model
 start_it, best, bad, rewarm_until, from_last = 0, float("inf"), 0, 0, False
 if args.resume:
     if os.path.exists(path("last.pt")):                      # exact resume
-        ck = torch.load(path("last.pt"), map_location=dev)
+        # load on CPU first: works whatever device saved it (CUDA, TPU, CPU), then
+        # load_state_dict copies the weights and optimizer state onto this device
+        ck = torch.load(path("last.pt"), map_location="cpu")
         raw_model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["optimizer"])
-        if ck.get("scaler") and use_amp:
-            scaler.load_state_dict(ck["scaler"])
+        if ck.get("scaler") and scaler is not None:
+            scaler.load_state_dict(ck["scaler"])      # a CUDA run's loss scale; unused on TPU
         start_it, best, bad = ck["step"] + 1, ck["best_val_loss"], ck.get("bad_evals", 0)
         from_last = True        # last.pt is written right after the eval at start_it, so skip repeating it
         note = "from last.pt with optimizer state"
     elif os.path.exists(path("model.pt")):                   # resume from the best weights only
-        ck = torch.load(path("model.pt"), map_location=dev)
+        ck = torch.load(path("model.pt"), map_location="cpu")
         raw_model.load_state_dict(ck["model"])
         start_it, best = ck["step"] + 1, ck["val_loss"]
         if os.path.exists(path("optim.pt")):
-            opt.load_state_dict(torch.load(path("optim.pt"), map_location=dev))
+            opt.load_state_dict(torch.load(path("optim.pt"), map_location="cpu"))
             note = "from model.pt with optimizer state"
         else:
             rewarm_until = start_it + args.rewarm
@@ -156,7 +170,9 @@ if args.resume:
     else:
         raise SystemExit(f"--resume: no last.pt or model.pt in {OUT}")
     print(f"resuming at step {start_it} {note}; best val loss so far {best:.3f}")
-if args.compile:
+if args.compile and on_xla:
+    print("note: --compile ignored on TPU; PyTorch/XLA already compiles the training step")
+elif args.compile:
     model = torch.compile(raw_model)
 print(f"model: {raw_model.num_params() / 1e6:.2f}M parameters | {args.n_layer} layers, {args.n_head} heads, "
       f"d_model {args.n_embd}, SwiGLU {args.mlp_hidden}, context {T}, RoPE + RMSNorm")
@@ -180,7 +196,7 @@ def lr_at_schedule(it):
 
 def save_last(it):
     runtime.atomic_save({**checkpoint_dict(raw_model, it, best), "optimizer": opt.state_dict(),
-                         "scaler": scaler.state_dict() if use_amp else None,
+                         "scaler": scaler.state_dict() if scaler is not None else None,
                          "best_val_loss": best, "bad_evals": bad, "args": vars(args)}, path("last.pt"))
 
 
@@ -224,11 +240,20 @@ for it in range(start_it, args.iters + 1):
     with amp_ctx():
         _, loss = model(x, y)
     opt.zero_grad(set_to_none=True)
-    scaler.scale(loss).backward()
-    scaler.unscale_(opt)
-    torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
-    scaler.step(opt)
-    scaler.update()
+    if scaler is not None:                       # CUDA float16
+        scaler.scale(loss).backward()
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
+        scaler.step(opt)
+        scaler.update()
+    else:                                        # TPU bfloat16, MPS / CPU float32
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
+        if on_xla:
+            xm.optimizer_step(opt)               # all-reduces gradients across cores, then steps
+        else:
+            opt.step()
+    runtime.sync(dev)                            # XLA: run this step's graph now; no-op elsewhere
 
 save_last(it - 1)                                # every step before `it` has been applied
 runtime.atomic_save(checkpoint_dict(raw_model, it, best), path("final.pt"))

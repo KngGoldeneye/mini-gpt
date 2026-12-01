@@ -146,6 +146,63 @@ PyTorch for the new weights:
 !MINI_GPT_OUT_DIR={V3} python tests/make_ref.py tests/ref.json && node tests/parity.mjs tests/ref.json
 ```
 
+## Training on a TPU (v5e-1)
+
+Select **Runtime > Change runtime type > v5e-1 TPU**, then run cells 1-3 as
+above (mount Drive, get the code, build the data). The data build is the same on
+any runtime.
+
+### TPU 1. Check PyTorch/XLA
+
+```python
+import torch
+print("torch", torch.__version__)
+try:
+    import torch_xla
+    print("torch_xla", torch_xla.__version__)
+except ImportError:
+    print("torch_xla is not installed: run the next cell")
+```
+
+Only if it is missing, install a matching pair (the `torch` and `torch_xla`
+versions must be the same), then **Runtime > Restart session** and re-run cells
+1 and 3:
+
+```python
+!pip install -q "torch==2.9.0" "torch_xla[tpu]==2.9.0"
+```
+
+### TPU 2. Resume the v3 run on the TPU
+
+```python
+import os
+os.environ["PJRT_DEVICE"] = "TPU"
+os.environ["MINI_GPT_DATA_DIR"] = "/content/mini_gpt_data"
+%cd /content/drive/MyDrive/mini-gpt
+!python train.py --out_dir /content/drive/MyDrive/mini_gpt_v3 \
+    --short_frac 0 --batch_size 32 --iters 6000 --warmup 300 --resume
+```
+
+The first line should say `device: xla (TPU, via PyTorch/XLA) + bfloat16 mixed precision`.
+With no CUDA GPU present, `--device auto` (the default) picks the TPU; add
+`--device tpu` to insist on it. For a fresh TPU run, use the same command without
+`--resume` (and a new `--out_dir` if you want to keep the old run).
+
+What changes on a TPU:
+- Mixed precision is bfloat16, which has float32's range, so there's no gradient
+  scaler. The optimizer step goes through `xm.optimizer_step`, and each training
+  step's graph is run with an XLA sync.
+- Resuming the CUDA run is safe: `last.pt` is loaded onto the CPU first, then the
+  weights and optimizer state are copied to the TPU. The CUDA run's float16 loss
+  scale is ignored. Use the same `--iters` and `--batch_size` as the original run,
+  and rebuild the data in cell 3 first (it comes out identical).
+- Checkpoints are written from CPU copies, so they load anywhere: you can go back
+  to a GPU runtime and `--resume` again.
+- `--compile` is ignored, because PyTorch/XLA already compiles the training step.
+- The first few steps and the first evaluation are slow while XLA compiles them
+  (a few minutes in total); after that each step reuses the compiled graph. Watch
+  the timings in the log from step 200 or so for the real pace.
+
 ## Training v2 again
 
 The defaults are now v3. For the v2 architecture, pass its sizes explicitly:
