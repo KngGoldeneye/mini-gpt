@@ -5,14 +5,16 @@ One-shot:
   python generate.py "def binary_search(arr, target):"
   python generate.py "The main argument for this change is" --temperature 0.7 --top_k 20
   python generate.py "class Stack:" --max_tokens 300 --samples 3 --seed 1
+  python generate.py "Rationale" --top_p 0.9 --repetition_penalty 1.2
 
 Interactive (omit the prompt, or pass -i):
   python generate.py -i
-  Type a prompt. Use \\n for newlines and \\t... is not needed (4 spaces = indent).
-  Commands:  /temp 0.6   /topk 30   /len 400   /seed 7   /settings   /quit
+  Type a prompt. Use \\n for newlines (4 spaces = one indent level).
+  Commands:  /temp 0.6   /topk 30   /topp 0.9   /rep 1.2   /len 400   /seed 7   /settings   /quit
 
 Tips: temperature 0.5-0.8 gives cleaner output; 1.0+ is more random.
-Lower top_k (10-20) keeps it on safer, more common tokens.
+Lower top_k (10-20) or top_p (0.8-0.9) keeps it on safer, more common tokens.
+A repetition penalty of 1.1-1.3 stops it looping. Past 512 tokens the context slides.
 """
 import argparse, sys
 import torch
@@ -30,9 +32,11 @@ def load(ckpt="checkpoints/model.pt", tok_path="checkpoints/tokenizer.json"):
     return model, BPETokenizer.load(tok_path), ck
 
 
-def complete(model, tok, prompt, max_tokens=250, temperature=0.7, top_k=30, stop_at_doc_end=True):
+def complete(model, tok, prompt, max_tokens=250, temperature=0.7, top_k=40, top_p=0.95,
+             repetition_penalty=1.1, stop_at_doc_end=True):
     ids = tok.encode(prompt) or tok.encode("\n")
-    out = model.generate(torch.tensor([ids]), max_tokens, temperature=temperature, top_k=top_k)
+    out = model.generate(torch.tensor([ids]), max_tokens, temperature=temperature, top_k=top_k,
+                         top_p=top_p, repetition_penalty=repetition_penalty)
     text = tok.decode(out[0].tolist())
     if stop_at_doc_end:
         cut = text.find(DOC_SEP, len(prompt))
@@ -56,6 +60,10 @@ def interactive(model, tok, s):
                 s["temperature"] = float(val)
             elif cmd == "/topk":
                 s["top_k"] = int(val)
+            elif cmd == "/topp":
+                s["top_p"] = float(val)
+            elif cmd == "/rep":
+                s["repetition_penalty"] = float(val)
             elif cmd == "/len":
                 s["max_tokens"] = int(val)
             elif cmd == "/seed":
@@ -77,7 +85,9 @@ if __name__ == "__main__":
     ap.add_argument("prompt", nargs="?", help="text to continue (use \\n for newlines)")
     ap.add_argument("-i", "--interactive", action="store_true")
     ap.add_argument("--temperature", "-t", type=float, default=0.7, help="0 = greedy")
-    ap.add_argument("--top_k", "-k", type=int, default=30, help="0 = no top-k filtering")
+    ap.add_argument("--top_k", "-k", type=int, default=40, help="0 = no top-k filtering")
+    ap.add_argument("--top_p", "-p", type=float, default=0.95, help="1 = no nucleus filtering")
+    ap.add_argument("--repetition_penalty", "-r", type=float, default=1.1, help="1 = off")
     ap.add_argument("--max_tokens", "-n", type=int, default=250)
     ap.add_argument("--samples", type=int, default=1)
     ap.add_argument("--seed", type=int, default=None)
@@ -90,8 +100,8 @@ if __name__ == "__main__":
     model, tok, ck = load(a.ckpt)
     print(f"[loaded {model.num_params() / 1e6:.2f}M-param model from step {ck['step']}, "
           f"val loss {ck['val_loss']:.3f}]", file=sys.stderr)
-    settings = dict(max_tokens=a.max_tokens, temperature=a.temperature, top_k=a.top_k,
-                    stop_at_doc_end=not a.no_stop)
+    settings = dict(max_tokens=a.max_tokens, temperature=a.temperature, top_k=a.top_k, top_p=a.top_p,
+                    repetition_penalty=a.repetition_penalty, stop_at_doc_end=not a.no_stop)
     if a.interactive or a.prompt is None:
         interactive(model, tok, settings)
     else:

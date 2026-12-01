@@ -1,36 +1,93 @@
 """
 Export the trained checkpoint + tokenizer for the in-browser demo (index.html).
 
-  python export_web.py                       # reads checkpoints/, writes web/model.json + web/model.bin
+  python export_web.py            # reads checkpoints/, writes web/model.json + web/model.bin
 
-Weights are stored as float16 (half the size of float32); the browser converts
-them back to float32 when it loads them. web/model.json holds the config, the
-tokenizer merges and where each tensor sits in model.bin.
+Weight matrices are quantised to int8 with one float32 scale per output row
+("per-channel"): w ~= q * scale, where scale = max|row| / 127. That is 4x smaller
+than float32. The tiny RMSNorm gain vectors stay float32. web/model.json holds
+the config, the tokenizer merges and where each tensor sits in model.bin.
+
+It also reports how much quantisation changes the model (validation loss and
+how often the top next-token prediction stays the same).
 """
-import json, os, sys
+import json, math, os, sys
 import numpy as np
 import torch
+from model import GPT, GPTConfig
 
 ckpt = sys.argv[1] if len(sys.argv) > 1 else "checkpoints/model.pt"
 tok_path = sys.argv[2] if len(sys.argv) > 2 else "checkpoints/tokenizer.json"
 os.makedirs("web", exist_ok=True)
 
-ck = torch.load(ckpt, map_location="cpu")
-sd = ck["model"]
-tensors, offset, blob = {}, 0, []
-for name, t in sd.items():
-    if name == "head.weight":          # tied to tok_emb.weight, no need to store twice
-        continue
-    a = t.detach().float().numpy().astype("<f2")
-    tensors[name] = {"shape": list(a.shape), "offset": offset, "size": int(a.size)}
-    blob.append(a.tobytes())
-    offset += a.size
 
-tok = json.load(open(tok_path))
-meta = {"config": ck["config"], "step": ck["step"], "val_loss": ck["val_loss"],
-        "dtype": "float16", "tensors": tensors,
-        "tokenizer": {"base_chars": tok["base_chars"], "merges": tok["merges"]}}
-json.dump(meta, open("web/model.json", "w"))
-open("web/model.bin", "wb").write(b"".join(blob))
-print(f"exported {offset:,} weights ({offset * 2 / 1e6:.1f} MB) from step {ck['step']}, "
-      f"val loss {ck['val_loss']:.3f}")
+def quantize_rows(w):
+    """int8 per-row quantisation. Returns (q int8, scale float32)."""
+    scale = np.abs(w).max(axis=1) / 127.0
+    scale[scale == 0] = 1.0
+    q = np.clip(np.round(w / scale[:, None]), -127, 127).astype(np.int8)
+    return q, scale.astype(np.float32)
+
+
+def export(ck):
+    sd = ck["model"]
+    tensors, chunks, offset = {}, [], 0
+
+    def add(name, arr, dtype, extra=None):
+        nonlocal offset
+        b = arr.tobytes()
+        pad = (-offset) % 4                       # keep float32 data 4-byte aligned
+        if pad:
+            chunks.append(b"\0" * pad); offset += pad
+        tensors[name] = {"dtype": dtype, "shape": list(arr.shape), "offset": offset, **(extra or {})}
+        chunks.append(b); offset += len(b)
+
+    deq = {}
+    for name, t in sd.items():
+        if name == "head.weight":                 # tied to tok_emb.weight
+            continue
+        w = t.detach().float().numpy()
+        if w.ndim == 2:
+            q, s = quantize_rows(w)
+            add(name, q, "int8")
+            add(name + ".scale", s, "float32")
+            tensors[name]["scale"] = name + ".scale"
+            deq[name] = torch.from_numpy(q.astype(np.float32) * s[:, None])
+        else:
+            add(name, w.astype("<f4"), "float32")
+            deq[name] = torch.from_numpy(w)
+    return tensors, b"".join(chunks), deq
+
+
+@torch.no_grad()
+def compare(ck, deq):
+    """Validation loss and top-1 agreement: float32 model vs int8-dequantised model."""
+    from bpe import BPETokenizer
+    cfg = GPTConfig(**ck["config"])
+    ref = GPT(cfg); ref.load_state_dict(ck["model"]); ref.eval()
+    qm = GPT(cfg); sd = dict(ck["model"]); sd.update(deq); sd["head.weight"] = deq["tok_emb.weight"]
+    qm.load_state_dict(sd); qm.eval()
+    tok = BPETokenizer.load(tok_path)
+    ids = torch.tensor(tok.encode(open("data/val.txt").read())[: cfg.block_size * 32 + 1])
+    x = ids[:-1].view(-1, cfg.block_size)[:32]; y = ids[1:].view(-1, cfg.block_size)[:32]
+    lr, l_ref = ref(x, y); lq, l_q = qm(x, y)
+    agree = (lr.argmax(-1) == lq.argmax(-1)).float().mean().item()
+    return l_ref.item(), l_q.item(), agree
+
+
+if __name__ == "__main__":
+    ck = torch.load(ckpt, map_location="cpu")
+    tensors, blob, deq = export(ck)
+    tok = json.load(open(tok_path))
+    meta = {"format": 2, "config": ck["config"], "step": ck["step"], "val_loss": ck["val_loss"],
+            "tensors": tensors,
+            "tokenizer": {"base_chars": tok["base_chars"], "merges": tok["merges"]}}
+    json.dump(meta, open("web/model.json", "w"))
+    open("web/model.bin", "wb").write(blob)
+    n = sum(v.numel() for k, v in ck["model"].items() if k != "head.weight")
+    print(f"exported {n:,} weights from step {ck['step']} -> web/model.bin {len(blob) / 1e6:.2f} MB "
+          f"(float32 would be {n * 4 / 1e6:.1f} MB)")
+    if os.path.exists("data/val.txt"):
+        a, b, agree = compare(ck, deq)
+        print(f"quantisation check on 16K validation tokens: loss float32 {a:.4f} (ppl {math.exp(a):.2f}) "
+              f"-> int8 {b:.4f} (ppl {math.exp(b):.2f}); same top-1 prediction {agree * 100:.1f}% of the time")

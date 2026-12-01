@@ -3,3 +3,4 @@ __pycache__/
 checkpoints/train.log
 algos/
 peps/
+tests/ref.json
