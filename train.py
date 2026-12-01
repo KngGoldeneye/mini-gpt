@@ -9,7 +9,8 @@ Defaults are the v3 model (8 layers, 8 heads, d_model 384, 4,096 BPE merges, ~15
 
 Paths and device come from runtime.py: --data_dir / MINI_GPT_DATA_DIR,
 --out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > tpu > mps > cpu).
-Mixed precision: float16 + gradient scaling on CUDA, bfloat16 on TPU (PyTorch/XLA).
+Mixed precision: float16 + gradient scaling on CUDA; bfloat16 on TPU, through
+PyTorch/XLA ("xla" device) or the native PyTorch "tpu" device.
 
 Everything is written to the output directory as training goes, so a
 disconnect loses at most --save_every steps:
@@ -70,9 +71,12 @@ if dev.type == "cpu":
     torch.set_num_threads(os.cpu_count())
 if dev.type == "cuda":
     torch.backends.cuda.matmul.allow_tf32 = True     # faster matmuls on Ampere+ (no effect on T4)
-on_xla = runtime.is_xla(dev)
-use_amp = args.amp == "on" or (args.amp == "auto" and (dev.type == "cuda" or on_xla))
-amp_dtype = torch.bfloat16 if on_xla else torch.float16
+on_xla, on_tpu = runtime.is_xla(dev), runtime.is_tpu(dev)
+use_amp = args.amp == "on" or (args.amp == "auto" and (dev.type == "cuda" or on_tpu))
+amp_dtype = torch.bfloat16 if on_tpu else torch.float16
+if use_amp and runtime.is_native_tpu(dev) and not runtime.autocast_works("tpu", amp_dtype):
+    print("note: torch.autocast('tpu', bfloat16) isn't supported by this backend; training in float32")
+    use_amp = False
 if not use_amp:
     amp_ctx = contextlib.nullcontext
 elif on_xla:
@@ -135,6 +139,7 @@ def evaluate(model):
             tot += model(x, y)[1].item() * len(s)
         tr = sum(model(*get_batch())[1].item() for _ in range(8)) / 8
     model.train()
+    runtime.synchronize(dev)                     # finish queued work so the logged time is accurate
     return tr, tot / len(val_starts)
 
 
@@ -170,8 +175,8 @@ if args.resume:
     else:
         raise SystemExit(f"--resume: no last.pt or model.pt in {OUT}")
     print(f"resuming at step {start_it} {note}; best val loss so far {best:.3f}")
-if args.compile and on_xla:
-    print("note: --compile ignored on TPU; PyTorch/XLA already compiles the training step")
+if args.compile and on_tpu:
+    print("note: --compile ignored on TPU")
 elif args.compile:
     model = torch.compile(raw_model)
 print(f"model: {raw_model.num_params() / 1e6:.2f}M parameters | {args.n_layer} layers, {args.n_head} heads, "
@@ -246,13 +251,13 @@ for it in range(start_it, args.iters + 1):
         torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
         scaler.step(opt)
         scaler.update()
-    else:                                        # TPU bfloat16, MPS / CPU float32
+    else:                                        # TPU bfloat16 (XLA or native), MPS / CPU float32
         loss.backward()
         torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
         if on_xla:
             xm.optimizer_step(opt)               # all-reduces gradients across cores, then steps
         else:
-            opt.step()
+            opt.step()                           # CUDA-less eager devices, incl. native "tpu"
     runtime.sync(dev)                            # XLA: run this step's graph now; no-op elsewhere
 
 save_last(it - 1)                                # every step before `it` has been applied
