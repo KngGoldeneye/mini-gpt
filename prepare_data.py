@@ -22,7 +22,7 @@ Usage:
   python prepare_data.py algos peps/peps cpython/Doc [path/to/python/Lib]
   (the standard library path defaults to the running Python's own)
 
-Writes data/train.txt and data/val.txt. Validation uses whole held-out
+Writes train.txt and val.txt to data/ (or MINI_GPT_DATA_DIR). Validation uses whole held-out
 documents, so val loss measures generalisation, not memorisation.
 """
 import glob, os, random, re, sys, textwrap
@@ -291,8 +291,10 @@ if __name__ == "__main__":
     random.shuffle(docs)
     n_val = max(1, len(docs) // 20)             # 5% of documents held out
     val, train = docs[:n_val], docs[n_val:]
-    os.makedirs("data", exist_ok=True)
-    open("data/train.txt", "w").write(SEP.join(train) + "\n")
-    open("data/val.txt", "w").write(SEP.join(val) + "\n")
+    import runtime
+    out = runtime.data_dir()
+    os.makedirs(out, exist_ok=True)
+    open(os.path.join(out, "train.txt"), "w").write(SEP.join(train) + "\n")
+    open(os.path.join(out, "val.txt"), "w").write(SEP.join(val) + "\n")
     print(f"train: {len(train)} docs, {sum(map(len, train)):,} chars | "
           f"val: {len(val)} docs, {sum(map(len, val)):,} chars")

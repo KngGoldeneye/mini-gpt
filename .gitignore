@@ -5,3 +5,6 @@ algos/
 peps/
 tests/ref.json
 checkpoints/optim.pt
+checkpoints/last.pt
+checkpoints/final.pt
+checkpoints/.tmp-*

@@ -10,13 +10,14 @@ import json, os, sys, torch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from model import GPT, GPTConfig
 from bpe import BPETokenizer
-import export_web
-ck = torch.load("checkpoints/model.pt", map_location="cpu")
+import export_web, runtime
+OUT, DATA = runtime.out_dir(create=False), runtime.data_dir()
+ck = torch.load(os.path.join(OUT, "model.pt"), map_location="cpu")
 _, _, deq = export_web.export(ck)
 sd = dict(ck["model"]); sd.update(deq); sd["head.weight"] = deq["tok_emb.weight"]
 m = GPT(GPTConfig(**ck["config"])); m.load_state_dict(sd); m.eval()
-tok = BPETokenizer.load("checkpoints/tokenizer.json")
-val = open("data/val.txt").read()
+tok = BPETokenizer.load(os.path.join(OUT, "tokenizer.json"))
+val = open(os.path.join(DATA, "val.txt")).read()
 prompts = ["def binary_search(arr, target):\n    \"\"\"", "class Stack:\n    def __init__(self):\n",
            "The main argument for this change is", "Rationale\n\nPython has always",
            tok.decode(tok.encode(val)[:500])]

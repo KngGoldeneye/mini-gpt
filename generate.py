@@ -16,15 +16,20 @@ Tips: temperature 0.5-0.8 gives cleaner output; 1.0+ is more random.
 Lower top_k (10-20) or top_p (0.8-0.9) keeps it on safer, more common tokens.
 A repetition penalty of 1.1-1.3 stops it looping. Past 512 tokens the context slides.
 """
-import argparse, sys
+import argparse, os, sys
 import torch
+import runtime
 from bpe import BPETokenizer
 from model import GPT, GPTConfig
 
 DOC_SEP = "\n\n\n"   # documents are separated by two blank lines in the corpus
 
 
-def load(ckpt="checkpoints/model.pt", tok_path="checkpoints/tokenizer.json"):
+def load(ckpt=None, tok_path=None, out_dir=None):
+    """Load weights + tokenizer from the output directory (see runtime.py)."""
+    d = runtime.out_dir(out_dir, create=False)
+    ckpt = ckpt or os.path.join(d, "model.pt")
+    tok_path = tok_path or os.path.join(d, "tokenizer.json")
     ck = torch.load(ckpt, map_location="cpu")
     model = GPT(GPTConfig(**ck["config"]))
     model.load_state_dict(ck["model"])
@@ -92,12 +97,13 @@ if __name__ == "__main__":
     ap.add_argument("--samples", type=int, default=1)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--no_stop", action="store_true", help="don't stop at end of document")
-    ap.add_argument("--ckpt", default="checkpoints/model.pt")
+    ap.add_argument("--out_dir", default=None, help="folder with model.pt + tokenizer.json (default: checkpoints)")
+    ap.add_argument("--ckpt", default=None, help="a specific checkpoint, e.g. final.pt (default: <out_dir>/model.pt)")
     a = ap.parse_args()
 
     if a.seed is not None:
         torch.manual_seed(a.seed)
-    model, tok, ck = load(a.ckpt)
+    model, tok, ck = load(a.ckpt, out_dir=a.out_dir)
     print(f"[loaded {model.num_params() / 1e6:.2f}M-param model from step {ck['step']}, "
           f"val loss {ck['val_loss']:.3f}]", file=sys.stderr)
     settings = dict(max_tokens=a.max_tokens, temperature=a.temperature, top_k=a.top_k, top_p=a.top_p,

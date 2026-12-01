@@ -22,11 +22,13 @@ prompt and watch it write one token at a time, then click any token to see:
 | `prepare_data.py` | Builds `data/train.txt` / `data/val.txt`: ~6 MB, de-duplicated, half code and half prose |
 | `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (3,000 merges, vocab 3,096) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
-| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume` |
+| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; CUDA float16 mixed precision |
+| `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty |
 | `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`, 6 MB) and checks the quality loss |
 | `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript |
 | `tests/` | JavaScript vs PyTorch parity check, sliding-window test, preset-prompt benchmark |
+| `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
 | `legacy/rnn_numpy.py` | The original character-level NumPy RNN |
 
 ### Model (v2)
@@ -64,8 +66,27 @@ python train.py                                       # saves checkpoints/model.
 python export_web.py                                  # updates the web demo
 ```
 
-If training is interrupted, `python train.py --reuse_tokenizer --resume`
+If training is interrupted, `python train.py --resume` (with the same flags)
 continues from the last saved checkpoint on the same schedule.
+
+## Paths, devices and Google Colab
+
+Every script reads its folders from a flag or an environment variable, and
+defaults to the repository's own folders:
+
+| | flag | environment variable | default |
+|---|---|---|---|
+| training data | `--data_dir` | `MINI_GPT_DATA_DIR` | `data/` |
+| checkpoints, tokenizer, logs | `--out_dir` | `MINI_GPT_OUT_DIR` | `checkpoints/` |
+| device | `--device` | `MINI_GPT_DEVICE` | auto: CUDA, then MPS, then CPU |
+
+`train.py` writes `model.pt` (best), `last.pt` (every `--save_every` steps, with
+optimizer state), `final.pt`, `tokenizer.json` and `losses.csv` to the output
+folder as it goes, each saved atomically. On CUDA it trains in float16 mixed
+precision.
+
+To train on a free Colab T4 GPU with everything saved to Google Drive, follow
+[`colab_setup.md`](colab_setup.md).
 
 To check the browser engine still matches PyTorch after retraining:
 

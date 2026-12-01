@@ -1,0 +1,8 @@
+# mini-gpt has no dependencies beyond what Google Colab already provides.
+#
+# Needed, but pre-installed on Colab (install them yourself when running locally):
+#   torch   training, generation, export      pip install torch
+#   numpy   int8 export in export_web.py      pip install numpy
+#
+# Everything else the scripts import is from the Python standard library.
+# Optional, not installed by pip: Node.js 18+ to run tests/parity.mjs.

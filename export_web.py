@@ -2,6 +2,7 @@
 Export the trained checkpoint + tokenizer for the in-browser demo (index.html).
 
   python export_web.py            # reads checkpoints/, writes web/model.json + web/model.bin
+  python export_web.py --out_dir /content/drive/MyDrive/tiny_model   # e.g. after training on Colab
 
 Weight matrices are quantised to int8 with one float32 scale per output row
 ("per-channel"): w ~= q * scale, where scale = max|row| / 127. That is 4x smaller
@@ -11,14 +12,13 @@ the config, the tokenizer merges and where each tensor sits in model.bin.
 It also reports how much quantisation changes the model (validation loss and
 how often the top next-token prediction stays the same).
 """
-import json, math, os, sys
+import argparse, json, math, os
 import numpy as np
 import torch
+import runtime
 from model import GPT, GPTConfig
 
-ckpt = sys.argv[1] if len(sys.argv) > 1 else "checkpoints/model.pt"
-tok_path = sys.argv[2] if len(sys.argv) > 2 else "checkpoints/tokenizer.json"
-os.makedirs("web", exist_ok=True)
+WEB = os.path.join(runtime.REPO, "web")
 
 
 def quantize_rows(w):
@@ -60,7 +60,7 @@ def export(ck):
 
 
 @torch.no_grad()
-def compare(ck, deq):
+def compare(ck, deq, tok_path, val_path):
     """Validation loss and top-1 agreement: float32 model vs int8-dequantised model."""
     from bpe import BPETokenizer
     cfg = GPTConfig(**ck["config"])
@@ -68,7 +68,7 @@ def compare(ck, deq):
     qm = GPT(cfg); sd = dict(ck["model"]); sd.update(deq); sd["head.weight"] = deq["tok_emb.weight"]
     qm.load_state_dict(sd); qm.eval()
     tok = BPETokenizer.load(tok_path)
-    ids = torch.tensor(tok.encode(open("data/val.txt").read())[: cfg.block_size * 32 + 1])
+    ids = torch.tensor(tok.encode(open(val_path).read())[: cfg.block_size * 32 + 1])
     x = ids[:-1].view(-1, cfg.block_size)[:32]; y = ids[1:].view(-1, cfg.block_size)[:32]
     lr, l_ref = ref(x, y); lq, l_q = qm(x, y)
     agree = (lr.argmax(-1) == lq.argmax(-1)).float().mean().item()
@@ -76,18 +76,29 @@ def compare(ck, deq):
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Export a checkpoint for the web demo.")
+    ap.add_argument("ckpt", nargs="?", help="checkpoint (default: <out_dir>/model.pt)")
+    ap.add_argument("tokenizer", nargs="?", help="tokenizer (default: <out_dir>/tokenizer.json)")
+    ap.add_argument("--out_dir", default=None, help="training output folder (default: checkpoints)")
+    ap.add_argument("--data_dir", default=None, help="folder with val.txt for the quality check (default: data)")
+    a = ap.parse_args()
+    d = runtime.out_dir(a.out_dir, create=False)
+    ckpt = a.ckpt or os.path.join(d, "model.pt")
+    tok_path = a.tokenizer or os.path.join(d, "tokenizer.json")
+    val_path = os.path.join(runtime.data_dir(a.data_dir), "val.txt")
+    os.makedirs(WEB, exist_ok=True)
     ck = torch.load(ckpt, map_location="cpu")
     tensors, blob, deq = export(ck)
     tok = json.load(open(tok_path))
     meta = {"format": 2, "config": ck["config"], "step": ck["step"], "val_loss": ck["val_loss"],
             "tensors": tensors,
             "tokenizer": {"base_chars": tok["base_chars"], "merges": tok["merges"]}}
-    json.dump(meta, open("web/model.json", "w"))
-    open("web/model.bin", "wb").write(blob)
+    json.dump(meta, open(os.path.join(WEB, "model.json"), "w"))
+    open(os.path.join(WEB, "model.bin"), "wb").write(blob)
     n = sum(v.numel() for k, v in ck["model"].items() if k != "head.weight")
     print(f"exported {n:,} weights from step {ck['step']} -> web/model.bin {len(blob) / 1e6:.2f} MB "
           f"(float32 would be {n * 4 / 1e6:.1f} MB)")
-    if os.path.exists("data/val.txt"):
-        a, b, agree = compare(ck, deq)
+    if os.path.exists(val_path):
+        a, b, agree = compare(ck, deq, tok_path, val_path)
         print(f"quantisation check on 16K validation tokens: loss float32 {a:.4f} (ppl {math.exp(a):.2f}) "
               f"-> int8 {b:.4f} (ppl {math.exp(b):.2f}); same top-1 prediction {agree * 100:.1f}% of the time")
