@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mini-gpt, opened up</title>
-  <meta name="description" content="A 2-million-parameter language model running in your browser. Type a prompt and watch it pick each token.">
+  <meta name="description" content="A 6-million-parameter language model running in your browser. Type a prompt and watch it pick each token.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -19,8 +19,8 @@
 
   <ol class="pipeline" id="pipeline" aria-label="What happens for every new token">
     <li data-stage="1"><b>Split into tokens</b><span>Text becomes a list of subword pieces</span></li>
-    <li data-stage="2"><b>Look up vectors</b><span>Each token and its position become numbers</span></li>
-    <li data-stage="3"><b>Attention + MLP, &times;4</b><span>Tokens share information, layer by layer</span></li>
+    <li data-stage="2"><b>Look up vectors</b><span>Each token becomes a list of 288 numbers</span></li>
+    <li data-stage="3"><b>Attention + MLP, &times;6</b><span>Tokens share information; RoPE marks position</span></li>
     <li data-stage="4"><b>Score every token</b><span>One score for each of the vocabulary&rsquo;s tokens</span></li>
     <li data-stage="5"><b>Pick one</b><span>Temperature and top-k shape the odds</span></li>
     <li data-stage="6"><b>Append, repeat</b><span>The choice becomes part of the input</span></li>
@@ -51,13 +51,24 @@
           <small>Low: safe, repetitive. High: surprising, sloppy. 0 always takes the top choice.</small>
         </label>
         <label>
-          <span>Top-k <output id="topk-out">30</output></span>
-          <input type="range" id="topk" min="0" max="100" step="1" value="30">
+          <span>Top-k <output id="topk-out">40</output></span>
+          <input type="range" id="topk" min="0" max="100" step="1" value="40">
           <small>Only the k most likely tokens can be picked. 0 turns this off.</small>
         </label>
         <label>
-          <span>Length <output id="len-out">150</output> tokens</span>
-          <input type="range" id="len" min="10" max="240" step="10" value="150">
+          <span>Top-p <output id="topp-out">0.95</output></span>
+          <input type="range" id="topp" min="0.5" max="1" step="0.01" value="0.95">
+          <small>Keep the smallest set of likely tokens whose odds add up to p. 1 turns this off.</small>
+        </label>
+        <label>
+          <span>Repetition penalty <output id="rep-out">1.10</output></span>
+          <input type="range" id="rep" min="1" max="1.5" step="0.01" value="1.1">
+          <small>Makes tokens already in view less likely, so it loops less. 1 turns this off.</small>
+        </label>
+        <label>
+          <span>Length <output id="len-out">200</output> tokens</span>
+          <input type="range" id="len" min="10" max="1000" step="10" value="200">
+          <small>Past 512 tokens the context window slides and the oldest text drops out of view.</small>
         </label>
         <fieldset class="speed">
           <legend>Speed</legend>
@@ -81,7 +92,7 @@
         <label class="toggle"><input type="checkbox" id="bounds" checked> Show token boundaries</label>
       </div>
       <div class="stream" id="stream" tabindex="0" aria-label="Generated text. Each token can be selected."><p class="empty">Press Generate to start, or Next token to go one step at a time.</p></div>
-      <p class="legend"><span class="key key-prompt"></span>your prompt <span class="key key-gen"></span>written by the model <span class="key key-sel"></span>selected</p>
+      <p class="legend"><span class="key key-prompt"></span>your prompt <span class="key key-gen"></span>written by the model <span class="key key-sel"></span>selected <span class="key key-gone"></span>slid out of view</p>
     </section>
   </main>
 
@@ -94,12 +105,12 @@
         <h3>Next-token choices</h3>
         <p class="explain" id="choice-explain"></p>
         <div class="bars" id="bars"></div>
-        <p class="bar-key"><span class="key key-raw"></span>model&rsquo;s raw odds <span class="key key-final"></span>after temperature and top-k</p>
+        <p class="bar-key"><span class="key key-raw"></span>model&rsquo;s raw odds <span class="key key-final"></span>after repetition penalty, temperature, top-k and top-p</p>
       </article>
 
       <article class="panel">
         <h3>Attention</h3>
-        <p class="explain">To make this choice, the newest position looked back at the tokens before it. Each of the 4 layers has 4 heads, and each head looks for different things. Darker means more attention.</p>
+        <p class="explain" id="heads-note"></p>
         <div class="heads" id="heads" role="group" aria-label="Pick a layer and head"></div>
         <div class="attn-ctx" id="attn-ctx"></div>
       </article>
@@ -111,7 +122,7 @@
     <div class="learn-cols">
       <details open>
         <summary>Tokens</summary>
-        <p>The model never sees letters. A byte-pair-encoding tokenizer learned 1,000 merges from the training text, so common pieces like <code>&nbsp;return</code>, <code>def</code> or a newline plus indentation become a single token. Watch the chips under the prompt change as you type.</p>
+        <p>The model never sees letters. A byte-pair-encoding tokenizer learned 3,000 merges from the training text, so common pieces like <code>&nbsp;return</code>, <code>&nbsp;self</code>, <code>import</code> or a newline plus indentation become a single token. Watch the chips under the prompt change as you type.</p>
       </details>
       <details open>
         <summary>Predicting the next token</summary>
@@ -119,25 +130,29 @@
       </details>
       <details>
         <summary>Attention</summary>
-        <p>Each layer lets every token pull in information from earlier tokens. A head scores how relevant each earlier token is, turns the scores into weights that add up to 1, and blends those tokens together. The model can only look backwards, which is why it is called causal.</p>
+        <p>Each layer lets every token pull in information from earlier tokens. A head scores how relevant each earlier token is, turns the scores into weights that add up to 1, and blends those tokens together. The model can only look backwards, which is why it is called causal. Position comes from RoPE: queries and keys are rotated by an angle that grows with position, so a head can tell how far back a token is.</p>
       </details>
       <details>
-        <summary>Temperature and top-k</summary>
-        <p>The model gives odds, not a single answer. Temperature divides the scores before softmax: below 1 sharpens the odds towards the favourite, above 1 flattens them. Top-k throws away everything except the k best candidates. Compare the pale and blue bars to see both at work.</p>
+        <summary>Sampling settings</summary>
+        <p>The model gives odds, not a single answer. In order: the repetition penalty lowers the score of tokens already in view; temperature divides the scores, sharpening (below 1) or flattening (above 1) the odds; top-k keeps only the k best candidates; top-p keeps the fewest candidates whose odds reach p. Compare the pale and blue bars, and look for the labels on tokens a setting changed.</p>
+      </details>
+      <details>
+        <summary>What is inside each layer</summary>
+        <p>Every layer is RMSNorm, then attention, then RMSNorm, then a SwiGLU feed-forward network, with each part's output added back onto its input. RMSNorm keeps the numbers at a steady size. SwiGLU computes two projections of each token and lets one gate the other, a design most modern language models use. The output layer reuses the input embedding table, which saves about 900,000 parameters.</p>
       </details>
       <details>
         <summary>Why it makes mistakes</summary>
-        <p>This model has 2 million parameters and read about 500 KB of text. Models like Claude are tens of thousands of times bigger and read trillions of words. It learns what code and essays look like, such as indentation, keywords and sentence rhythm, but not what they mean.</p>
+        <p>This model has about 6 million parameters and read about 6 MB of Python code and writing about Python. Models like Claude are thousands of times bigger and read trillions of words. It learns what code and essays look like, such as indentation, keywords and sentence rhythm, much better than what they mean.</p>
       </details>
       <details>
         <summary>Context window</summary>
-        <p>It can see at most 256 tokens at once. Anything older is simply gone from its view, which is why generation stops when the window is full.</p>
+        <p>It can see at most 512 tokens at once. When the text gets longer, the window slides: the oldest token's cached keys and values are dropped, and those tokens fade in the output. Because RoPE only cares about relative distance, the rest of the cache stays valid and nothing has to be recomputed.</p>
       </details>
     </div>
   </section>
 
   <footer class="foot">
-    <p>Trained from scratch with PyTorch, then run here in plain JavaScript with no server. Code, data and training script: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
+    <p>Trained from scratch with PyTorch, quantised to 8-bit integers (6 MB), then run here in plain JavaScript with no server. Code, data and training script: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
   </footer>
 
   <script type="module" src="web/app.js"></script>

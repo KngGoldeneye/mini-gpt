@@ -1,0 +1,80 @@
+// Check the browser engine (web/gpt.js) against PyTorch, test the sliding
+// window, and benchmark the preset prompts.
+//
+//   python tests/make_ref.py tests/ref.json
+//   node tests/parity.mjs tests/ref.json
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { GPT, sample } from "../web/gpt.js";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const meta = JSON.parse(fs.readFileSync(path.join(root, "web/model.json")));
+const b = fs.readFileSync(path.join(root, "web/model.bin"));
+let t0 = performance.now();
+const m = new GPT(meta, b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+console.log(`loaded ${m.numParams().toLocaleString()} weights (step ${meta.step}) in ${(performance.now() - t0).toFixed(0)} ms`);
+
+// 1. parity with PyTorch
+const ref = JSON.parse(fs.readFileSync(process.argv[2] || path.join(root, "tests/ref.json")));
+const diff = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+const scale = (a) => Math.max(...a.map(Math.abs));
+const top = (a, k = 5) => [...a.keys()].sort((x, y) => a[y] - a[x]).slice(0, k).join(",");
+const TOL = 1e-3;
+let worst = 0, ok = true;
+for (const c of ref.cases) {
+  const ids = m.tokenizer.encode(c.prompt);
+  const tokOk = ids.length === c.ids.length && ids.every((v, i) => v === c.ids[i]);
+  m.reset();
+  let first, last;
+  ids.forEach((id, i) => { const r = m.step(id).logits; if (i === 0) first = [...r]; last = [...r]; });
+  const d = Math.max(diff(first, c.first), diff(last, c.last));
+  worst = Math.max(worst, d);
+  const pass = tokOk && d < TOL && top(last) === top(c.last);
+  ok &&= pass;
+  console.log(`${pass ? "PASS" : "FAIL"} ${JSON.stringify(c.prompt.slice(0, 26)).padEnd(32)} ${String(ids.length).padStart(3)} tokens | ` +
+              `max |dlogit| ${d.toExponential(1)} (logits up to ${scale(c.last).toFixed(1)}) | top-5 ${top(last) === top(c.last) ? "same" : "different"}`);
+}
+console.log(`parity: ${ok ? "PASS" : "FAIL"}, worst |dlogit| ${worst.toExponential(2)} (tolerance ${TOL})`);
+
+// deterministic sampler for repeatable benchmarks
+function rng(seed) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+function generate(prompt, n, opts, seed = 1) {
+  m.reset();
+  const ids = m.tokenizer.encode(prompt);
+  let out;
+  const tp = performance.now();
+  for (const id of ids) out = m.step(id);
+  const prefill = performance.now() - tp;
+  const rand = rng(seed), tg = performance.now();
+  const W = m.cfg.block_size;
+  for (let i = 0; i < n; i++) {
+    const s = sample(out.logits, ids.slice(-W), { ...opts, rand });
+    ids.push(s.id);
+    out = m.step(s.id);
+  }
+  return { ids, prefill, msPerToken: (performance.now() - tg) / n };
+}
+
+// 2. sliding window: generate well past the 512-token context
+const long = generate("def f(x):\n    return x\n", 800, { temperature: 0.8, topK: 40, topP: 0.95, repetitionPenalty: 1.1 });
+console.log(`sliding window: ${long.ids.length} tokens total, model position ${m.pos}, window now starts at ${m.windowStart()}, ` +
+            `${long.msPerToken.toFixed(1)} ms/token, all ids valid: ${long.ids.every((i) => i >= 0 && i < m.cfg.vocab_size)}`);
+
+// 3. preset prompts benchmark
+const presets = {
+  "binary search": 'def binary_search(arr, target):\n    """',
+  "stack class": "class Stack:\n    def __init__(self):\n",
+  "argument": "The main argument for this change is",
+  "rationale": "Rationale\n\nPython has always",
+};
+const opts = { temperature: 0.7, topK: 40, topP: 0.95, repetitionPenalty: 1.1 };
+for (const [name, p] of Object.entries(presets)) {
+  const r = generate(p, 160, opts, 7);
+  let text = m.tokenizer.decode(r.ids);
+  const cut = text.indexOf("\n\n\n", p.length);
+  if (cut > 0) text = text.slice(0, cut);
+  console.log(`\n===== ${name}: ${r.msPerToken.toFixed(1)} ms/token (${(1000 / r.msPerToken).toFixed(0)} tokens/s), prompt read in ${r.prefill.toFixed(0)} ms =====\n${text}`);
+}
+process.exit(ok ? 0 : 1);
