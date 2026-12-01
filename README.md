@@ -4,9 +4,9 @@ A small transformer language model in PyTorch, with a hand-written BPE tokenizer
 trained from scratch on Python code and writing about Python, and runnable
 entirely in the browser.
 
-The website currently runs **v2** (5.9M parameters, trained on a Colab T4,
-validation perplexity 24.2). The code defaults to **v3** (15.8M parameters, 36 MB
-of training data), which is trained on Colab with [`colab_setup.md`](colab_setup.md).
+The website runs **v3**: 15.8M parameters, trained on 36 MB of Python code and
+documentation on a free Colab T4 GPU in about 32 minutes, reaching validation
+perplexity 12.6. Training instructions are in [`colab_setup.md`](colab_setup.md).
 
 **Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
 
@@ -14,8 +14,8 @@ The web demo runs the trained model in plain JavaScript, with no server. Type a
 prompt and watch it write one token at a time, then click any token to see:
 - the next-token probabilities, before and after repetition penalty,
   temperature, top-k and top-p, with labels on the tokens each setting changed
-- what each attention head (6 x 6 for v2, 8 x 8 for v3) looked at when it chose
-  that token
+- what each of the 64 attention heads (8 layers x 8 heads) looked at when it
+  chose that token
 - how your prompt was split into BPE tokens, live as you type
 - which tokens have slid out of the 512-token context window on long runs
 
@@ -37,7 +37,7 @@ prompt and watch it write one token at a time, then click any token to see:
 
 ### Models
 
-| | v2 (on the website) | v3 (code default) |
+| | v2 | v3 (on the website, code default) |
 |---|---|---|
 | Parameters | 5.87M | 15.77M |
 | Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 |
@@ -98,10 +98,12 @@ precision.
 To train on a free Colab T4 GPU with everything saved to Google Drive, follow
 [`colab_setup.md`](colab_setup.md).
 
-To check the browser engine still matches PyTorch after retraining:
+To check the browser engine still matches PyTorch after retraining, from the
+checkpoint or straight from the published web export (no checkpoint needed):
 
 ```bash
-python tests/make_ref.py tests/ref.json
+python tests/make_ref.py tests/ref.json              # reference from checkpoints/model.pt
+python tests/make_ref.py tests/ref.json --web web    # reference from web/model.json + model.bin
 node tests/parity.mjs tests/ref.json
 ```
 
@@ -116,9 +118,42 @@ Then open http://localhost:8000.
 
 ## Results
 
-v3 has not been trained yet (it needs a GPU; see `colab_setup.md`). Its code
-path is tested end to end on CPU: data build, tokenizer, training, resume,
-int8 export, and the JavaScript engine matching PyTorch on v3-sized weights.
+### v3 (live)
+
+Trained on a Colab T4 GPU: 6,000 steps at batch size 32 and a 512-token context
+from the start (`--short_frac 0`), 300 warmup steps, 1,891 seconds (about 32
+minutes), about 98M tokens or 9.6 passes over the 10.2M training tokens.
+
+| | v2 (Colab T4) | v3 (Colab T4) |
+|---|---|---|
+| Parameters | 5.9M | 15.8M |
+| Training text | 6 MB | 36 MB |
+| Steps | 2,900 | 6,000 |
+| Best validation loss (own tokenizer and validation set) | 3.186 | **2.530** |
+| Validation perplexity (own tokenizer and validation set) | 24.2 | **12.6** |
+| **Bits per character on the same text** (300K characters of v3 validation text) | 1.616 | **1.010** |
+| Browser weights (int8) | 6.0 MB | 15.9 MB |
+| Generation speed in Node (one CPU core) | ~65 tokens/s | ~23 tokens/s |
+
+Bits per character is the fair comparison, because the two models use different
+tokenizers and validation sets: v3 needs 37% fewer bits to predict the same
+text. Part of that gap comes from the data, since v2 never saw the library code
+and documentation v3 was trained on. Both numbers were measured on the exact
+int8 weights the website serves.
+
+The JavaScript engine matches PyTorch on the live v3 weights to within 1.4e-5
+on the logits (`python tests/make_ref.py tests/ref.json --web web && node
+tests/parity.mjs tests/ref.json web`).
+
+What improved, from the preset prompts: classes hang together across methods
+(`__init__` storing attributes, `super().__init__()`, `__len__`, `__repr__` with
+`self.__class__.__name__`), docstrings come with plausible doctests, and prose
+stays grammatical over whole paragraphs, refers to real APIs (for example
+`django.db.models.Model.get_absolute_url()`) and produces PEP-style headings and
+bullet lists. What has not: meaning. Functions still don't compute what their
+names and doctests say, and essays drift between topics.
+
+### v2 and v1 (first CPU runs)
 
 v2 on a Colab T4 reached validation perplexity 24.2 (loss 3.186, step 2,900).
 The CPU run below was the first v2 training.
