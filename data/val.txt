@@ -1,0 +1,1413 @@
+def palindromic_string(input_string: str) -> str:
+    """
+    >>> palindromic_string('abbbaba')
+    'abbba'
+    >>> palindromic_string('ababa')
+    'ababa'
+
+    Manacher's algorithm which finds Longest palindromic Substring in linear time.
+
+    1. first this convert input_string("xyx") into new_string("x|y|x") where odd
+        positions are actual input characters.
+    2. for each character in new_string it find corresponding length and
+        store the length and left,right to store previously calculated info.
+        (please look the explanation for details)
+
+    3. return corresponding output_string by removing all "|"
+    """
+    max_length = 0
+
+    # if input_string is "aba" than new_input_string become "a|b|a"
+    new_input_string = ""
+    output_string = ""
+
+    # append each character + "|" in new_string for range(0, length-1)
+    for i in input_string[: len(input_string) - 1]:
+        new_input_string += i + "|"
+    # append last character
+    new_input_string += input_string[-1]
+
+    # we will store the starting and ending of previous furthest ending palindromic
+    # substring
+    left, right = 0, 0
+
+    # length[i] shows the length of palindromic substring with center i
+    length = [1 for i in range(len(new_input_string))]
+
+    # for each character in new_string find corresponding palindromic string
+    start = 0
+    for j in range(len(new_input_string)):
+        k = 1 if j > right else min(length[left + right - j] // 2, right - j + 1)
+        while (
+            j - k >= 0
+            and j + k < len(new_input_string)
+            and new_input_string[k + j] == new_input_string[j - k]
+        ):
+            k += 1
+
+        length[j] = 2 * k - 1
+
+        # does this string is ending after the previously explored end (that is right) ?
+        # if yes the update the new right to the last index of this
+        if j + k - 1 > right:
+            left = j - k + 1
+            right = j + k - 1
+
+        # update max_length and start position
+        if max_length < length[j]:
+            max_length = length[j]
+            start = j
+
+    # create that string
+    s = new_input_string[start - max_length // 2 : start + max_length // 2 + 1]
+    for i in s:
+        if i != "|":
+            output_string += i
+
+    return output_string
+
+    doctest.testmod()
+
+"""
+...a0...a1...a2.....a3......a4...a5...a6....
+
+consider the string for which we are calculating the longest palindromic substring is
+shown above where ... are some characters in between and right now we are calculating
+the length of palindromic substring with center at a5 with following conditions :
+i) we have stored the length of palindromic substring which has center at a3
+    (starts at left ends at right) and it is the furthest ending till now,
+    and it has ending after a6
+ii) a2 and a4 are equally distant from a3 so char(a2) == char(a4)
+iii) a0 and a6 are equally distant from a3 so char(a0) == char(a6)
+iv) a1 is corresponding equal character of a5 in palindrome with center a3 (remember
+    that in below derivation of a4==a6)
+
+now for a5 we will calculate the length of palindromic substring with center as a5 but
+can we use previously calculated information in some way?
+Yes, look the above string we know that a5 is inside the palindrome with center a3 and
+previously we have calculated that
+a0==a2 (palindrome of center a1)
+a2==a4 (palindrome of center a3)
+a0==a6 (palindrome of center a3)
+so a4==a6
+
+so we can say that palindrome at center a5 is at least as long as palindrome at center
+a1 but this only holds if a0 and a6 are inside the limits of palindrome centered at a3
+so finally ..
+
+len_of_palindrome__at(a5) = min(len_of_palindrome_at(a1), right-a5)
+where a3 lies from left to right and we have to keep updating that
+
+and if the a5 lies outside of left,right boundary we calculate length of palindrome with
+bruteforce and update left,right.
+
+it gives the linear time complexity just like z-function
+"""
+
+
+Release manager and crew
+
+Release schedule
+
+The dates below use a 17-month development period that results in a 12-month
+release cadence between feature versions, as defined by 602.
+
+Bugfix releases
+
+Source-only security fix releases
+
+Copyright
+
+This document is placed in the public domain or under the CC0-1.0-Universal
+license, whichever is more permissive.
+
+
+"""
+A pure Python implementation of the Reverse Selection Sort algorithm
+
+This algorithm progressively sorts the array by reversing subarrays
+
+For doctests run following command:
+python3 -m doctest -v reverse_selection.py
+
+For manual testing run:
+python3 reverse_selection.py
+"""
+
+from typing import Any, Protocol
+
+class Comparable(Protocol):
+    def __lt__(self, other: Any, /) -> bool: ...
+
+def reverse_subarray[T](arr: list[T], start: int, end: int) -> None:
+    """
+    Reverse a subarray in-place.
+
+    :param arr: the array containing the subarray to be reversed
+    :param start: the starting index of the subarray
+    :param end: the ending index of the subarray
+
+    Examples:
+    >>> lst = [1, 2, 3, 4, 5]
+    >>> reverse_subarray(lst, 1, 3)
+    >>> lst
+    [1, 4, 3, 2, 5]
+
+    >>> lst = [1]
+    >>> reverse_subarray(lst, 0, 0)
+    >>> lst
+    [1]
+
+    >>> lst = [1, 2]
+    >>> reverse_subarray(lst, 0, 1)
+    >>> lst
+    [2, 1]
+    """
+    while start < end:
+        arr[start], arr[end] = arr[end], arr[start]
+        start += 1
+        end -= 1
+
+def reverse_selection_sort[T: Comparable](collection: list[T]) -> list[T]:
+    """
+    A pure implementation of reverse selection sort algorithm in Python
+
+    :param collection: some mutable ordered collection with heterogeneous
+    comparable items inside
+    :return: the same collection sorted in ascending order
+
+    Examples:
+    >>> reverse_selection_sort([1, 9, 5, 21, 17, 6])
+    [1, 5, 6, 9, 17, 21]
+
+    >>> reverse_selection_sort([])
+    []
+
+    >>> reverse_selection_sort([-3, -17, -48])
+    [-48, -17, -3]
+
+    >>> reverse_selection_sort([1, 1, 1, 1])
+    [1, 1, 1, 1]
+
+    >>> reverse_selection_sort([5, 4, 3, 2, 1])
+    [1, 2, 3, 4, 5]
+
+    >>> reverse_selection_sort(["banana", "apple", "cherry"])
+    ['apple', 'banana', 'cherry']
+
+    >>> reverse_selection_sort([3.14, 1.5, 2.7])
+    [1.5, 2.7, 3.14]
+
+    >>> reverse_selection_sort([1, "a"])  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    TypeError: ...
+    """
+    n = len(collection)
+    for i in range(n - 1):
+        # Find the minimum element in the unsorted portion
+        min_idx = i
+        for j in range(i + 1, n):
+            if collection[j] < collection[min_idx]:
+                min_idx = j
+
+        # If the minimum is not at the start of the unsorted portion,
+        # reverse the subarray to bring it to the front
+        if min_idx != i:
+            reverse_subarray(collection, i, min_idx)
+
+    return collection
+
+
+"""Convert a Decimal Number to a Binary Number."""
+
+def decimal_to_binary_iterative(num: int) -> str:
+    """
+    Convert an Integer Decimal Number to a Binary Number as str.
+    >>> decimal_to_binary_iterative(0)
+    '0b0'
+    >>> decimal_to_binary_iterative(2)
+    '0b10'
+    >>> decimal_to_binary_iterative(7)
+    '0b111'
+    >>> decimal_to_binary_iterative(35)
+    '0b100011'
+    >>> # negatives work too
+    >>> decimal_to_binary_iterative(-2)
+    '-0b10'
+    >>> # other floats will error
+    >>> decimal_to_binary_iterative(16.16) # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+        ...
+    TypeError: 'float' object cannot be interpreted as an integer
+    >>> # strings will error as well
+    >>> decimal_to_binary_iterative('0xfffff') # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+        ...
+    TypeError: 'str' object cannot be interpreted as an integer
+    """
+
+    if isinstance(num, float):
+        raise TypeError("'float' object cannot be interpreted as an integer")
+    if isinstance(num, str):
+        raise TypeError("'str' object cannot be interpreted as an integer")
+
+    if num == 0:
+        return "0b0"
+
+    negative = False
+
+    if num < 0:
+        negative = True
+        num = -num
+
+    binary: list[int] = []
+    while num > 0:
+        binary.insert(0, num % 2)
+        num >>= 1
+
+    if negative:
+        return "-0b" + "".join(str(e) for e in binary)
+
+    return "0b" + "".join(str(e) for e in binary)
+
+def decimal_to_binary_recursive_helper(decimal: int) -> str:
+    """
+    Take a positive integer value and return its binary equivalent.
+    >>> decimal_to_binary_recursive_helper(1000)
+    '1111101000'
+    >>> decimal_to_binary_recursive_helper("72")
+    '1001000'
+    >>> decimal_to_binary_recursive_helper("number")
+    Traceback (most recent call last):
+        ...
+    ValueError: invalid literal for int() with base 10: 'number'
+    """
+    decimal = int(decimal)
+    if decimal in (0, 1):  # Exit cases for the recursion
+        return str(decimal)
+    div, mod = divmod(decimal, 2)
+    return decimal_to_binary_recursive_helper(div) + str(mod)
+
+def decimal_to_binary_recursive(number: str) -> str:
+    """
+    Take an integer value and raise ValueError for wrong inputs,
+    call the function above and return the output with prefix "0b" & "-0b"
+    for positive and negative integers respectively.
+    >>> decimal_to_binary_recursive(0)
+    '0b0'
+    >>> decimal_to_binary_recursive(40)
+    '0b101000'
+    >>> decimal_to_binary_recursive(-40)
+    '-0b101000'
+    >>> decimal_to_binary_recursive(40.8)
+    Traceback (most recent call last):
+        ...
+    ValueError: Input value is not an integer
+    >>> decimal_to_binary_recursive("forty")
+    Traceback (most recent call last):
+        ...
+    ValueError: Input value is not an integer
+    """
+    number = str(number).strip()
+    if not number:
+        raise ValueError("No input value was provided")
+    negative = "-" if number.startswith("-") else ""
+    number = number.lstrip("-")
+    if not number.isnumeric():
+        raise ValueError("Input value is not an integer")
+    return f"{negative}0b{decimal_to_binary_recursive_helper(int(number))}"
+
+    doctest.testmod()
+
+    print(decimal_to_binary_recursive(input("Input a decimal number: ")))
+
+
+import math
+import sys
+
+def minimum_squares_to_represent_a_number(number: int) -> int:
+    """
+    Count the number of minimum squares to represent a number
+
+    >>> minimum_squares_to_represent_a_number(25)
+    1
+    >>> minimum_squares_to_represent_a_number(37)
+    2
+    >>> minimum_squares_to_represent_a_number(21)
+    3
+    >>> minimum_squares_to_represent_a_number(58)
+    2
+    >>> minimum_squares_to_represent_a_number(-1)
+    Traceback (most recent call last):
+        ...
+    ValueError: the value of input must not be a negative number
+    >>> minimum_squares_to_represent_a_number(0)
+    1
+    >>> minimum_squares_to_represent_a_number(12.34)
+    Traceback (most recent call last):
+        ...
+    ValueError: the value of input must be a natural number
+    """
+    if number != int(number):
+        raise ValueError("the value of input must be a natural number")
+    if number < 0:
+        raise ValueError("the value of input must not be a negative number")
+    if number == 0:
+        return 1
+    answers = [-1] * (number + 1)
+    answers[0] = 0
+    for i in range(1, number + 1):
+        answer = sys.maxsize
+        root = int(math.sqrt(i))
+        for j in range(1, root + 1):
+            current_answer = 1 + answers[i - (j**2)]
+            answer = min(answer, current_answer)
+        answers[i] = answer
+    return answers[number]
+
+    doctest.testmod()
+
+
+"""
+Given an matrix of numbers in which all rows and all columns are sorted in decreasing
+order, return the number of negative numbers in grid.
+
+Reference: https://leetcode.com/problems/count-negative-numbers-in-a-sorted-matrix
+"""
+
+def generate_large_matrix() -> list[list[int]]:
+    """
+    >>> generate_large_matrix() # doctest: +ELLIPSIS
+    [[1000, ..., -999], [999, ..., -1001], ..., [2, ..., -1998]]
+    """
+    return [list(range(1000 - i, -1000 - i, -1)) for i in range(1000)]
+
+grid = generate_large_matrix()
+test_grids = (
+    [[4, 3, 2, -1], [3, 2, 1, -1], [1, 1, -1, -2], [-1, -1, -2, -3]],
+    [[3, 2], [1, 0]],
+    [[7, 7, 6]],
+    [[7, 7, 6], [-1, -2, -3]],
+    grid,
+)
+
+def validate_grid(grid: list[list[int]]) -> None:
+    """
+    Validate that the rows and columns of the grid is sorted in decreasing order.
+    >>> for grid in test_grids:
+    ...     validate_grid(grid)
+    """
+    assert all(row == sorted(row, reverse=True) for row in grid)
+    assert all(list(col) == sorted(col, reverse=True) for col in zip(*grid))
+
+def find_negative_index(array: list[int]) -> int:
+    """
+    Find the smallest negative index
+
+    >>> find_negative_index([0,0,0,0])
+    4
+    >>> find_negative_index([4,3,2,-1])
+    3
+    >>> find_negative_index([1,0,-1,-10])
+    2
+    >>> find_negative_index([0,0,0,-1])
+    3
+    >>> find_negative_index([11,8,7,-3,-5,-9])
+    3
+    >>> find_negative_index([-1,-1,-2,-3])
+    0
+    >>> find_negative_index([5,1,0])
+    3
+    >>> find_negative_index([-5,-5,-5])
+    0
+    >>> find_negative_index([0])
+    1
+    >>> find_negative_index([])
+    0
+    """
+    left = 0
+    right = len(array) - 1
+
+    # Edge cases such as no values or all numbers are negative.
+    if not array or array[0] < 0:
+        return 0
+
+    while right + 1 > left:
+        mid = (left + right) // 2
+        num = array[mid]
+
+        # Num must be negative and the index must be greater than or equal to 0.
+        if num < 0 and array[mid - 1] >= 0:
+            return mid
+
+        if num >= 0:
+            left = mid + 1
+        else:
+            right = mid - 1
+    # No negative numbers so return the last index of the array + 1 which is the length.
+    return len(array)
+
+def count_negatives_binary_search(grid: list[list[int]]) -> int:
+    """
+    An O(m logn) solution that uses binary search in order to find the boundary between
+    positive and negative numbers
+
+    >>> [count_negatives_binary_search(grid) for grid in test_grids]
+    [8, 0, 0, 3, 1498500]
+    """
+    total = 0
+    bound = len(grid[0])
+
+    for i in range(len(grid)):
+        bound = find_negative_index(grid[i][:bound])
+        total += bound
+    return (len(grid) * len(grid[0])) - total
+
+def count_negatives_brute_force(grid: list[list[int]]) -> int:
+    """
+    This solution is O(n^2) because it iterates through every column and row.
+
+    >>> [count_negatives_brute_force(grid) for grid in test_grids]
+    [8, 0, 0, 3, 1498500]
+    """
+    return len([number for row in grid for number in row if number < 0])
+
+def count_negatives_brute_force_with_break(grid: list[list[int]]) -> int:
+    """
+    Similar to the brute force solution above but uses break in order to reduce the
+    number of iterations.
+
+    >>> [count_negatives_brute_force_with_break(grid) for grid in test_grids]
+    [8, 0, 0, 3, 1498500]
+    """
+    total = 0
+    for row in grid:
+        for i, number in enumerate(row):
+            if number < 0:
+                total += len(row) - i
+                break
+    return total
+
+def benchmark() -> None:
+    """Benchmark our functions next to each other"""
+    from timeit import timeit
+
+    print("Running benchmarks")
+    setup = (
+        "from __main__ import count_negatives_binary_search, "
+        "count_negatives_brute_force, count_negatives_brute_force_with_break, grid"
+    )
+    for func in (
+        "count_negatives_binary_search",  # took 0.7727 seconds
+        "count_negatives_brute_force_with_break",  # took 4.6505 seconds
+        "count_negatives_brute_force",  # took 12.8160 seconds
+    ):
+        time = timeit(f"{func}(grid=grid)", setup=setup, number=500)
+        print(f"{func}() took {time:0.4f} seconds")
+
+    doctest.testmod()
+    benchmark()
+
+
+"""Queue represented by a Python list"""
+
+from collections.abc import Iterable
+
+class QueueByList[T]:
+    def __init__(self, iterable: Iterable[T] | None = None) -> None:
+        """
+        >>> QueueByList()
+        Queue(())
+        >>> QueueByList([10, 20, 30])
+        Queue((10, 20, 30))
+        >>> QueueByList((i**2 for i in range(1, 4)))
+        Queue((1, 4, 9))
+        """
+        self.entries: list[T] = list(iterable or [])
+
+    def __len__(self) -> int:
+        """
+        >>> len(QueueByList())
+        0
+        >>> from string import ascii_lowercase
+        >>> len(QueueByList(ascii_lowercase))
+        26
+        >>> queue = QueueByList()
+        >>> for i in range(1, 11):
+        ...     queue.put(i)
+        >>> len(queue)
+        10
+        >>> for i in range(2):
+        ...   queue.get()
+        1
+        2
+        >>> len(queue)
+        8
+        """
+
+        return len(self.entries)
+
+    def __repr__(self) -> str:
+        """
+        >>> queue = QueueByList()
+        >>> queue
+        Queue(())
+        >>> str(queue)
+        'Queue(())'
+        >>> queue.put(10)
+        >>> queue
+        Queue((10,))
+        >>> queue.put(20)
+        >>> queue.put(30)
+        >>> queue
+        Queue((10, 20, 30))
+        """
+
+        return f"Queue({tuple(self.entries)})"
+
+    def put(self, item: T) -> None:
+        """Put `item` to the Queue
+
+        >>> queue = QueueByList()
+        >>> queue.put(10)
+        >>> queue.put(20)
+        >>> len(queue)
+        2
+        >>> queue
+        Queue((10, 20))
+        """
+
+        self.entries.append(item)
+
+    def get(self) -> T:
+        """
+        Get `item` from the Queue
+
+        >>> queue = QueueByList((10, 20, 30))
+        >>> queue.get()
+        10
+        >>> queue.put(40)
+        >>> queue.get()
+        20
+        >>> queue.get()
+        30
+        >>> len(queue)
+        1
+        >>> queue.get()
+        40
+        >>> queue.get()
+        Traceback (most recent call last):
+            ...
+        IndexError: Queue is empty
+        """
+
+        if not self.entries:
+            raise IndexError("Queue is empty")
+        return self.entries.pop(0)
+
+    def rotate(self, rotation: int) -> None:
+        """Rotate the items of the Queue `rotation` times
+
+        >>> queue = QueueByList([10, 20, 30, 40])
+        >>> queue
+        Queue((10, 20, 30, 40))
+        >>> queue.rotate(1)
+        >>> queue
+        Queue((20, 30, 40, 10))
+        >>> queue.rotate(2)
+        >>> queue
+        Queue((40, 10, 20, 30))
+        """
+
+        put = self.entries.append
+        get = self.entries.pop
+
+        for _ in range(rotation):
+            put(get(0))
+
+    def get_front(self) -> T:
+        """Get the front item from the Queue
+
+        >>> queue = QueueByList((10, 20, 30))
+        >>> queue.get_front()
+        10
+        >>> queue
+        Queue((10, 20, 30))
+        >>> queue.get()
+        10
+        >>> queue.get_front()
+        20
+        """
+
+        return self.entries[0]
+
+    testmod()
+
+
+"""
+https://en.wikipedia.org/wiki/Infix_notation
+https://en.wikipedia.org/wiki/Reverse_Polish_notation
+https://en.wikipedia.org/wiki/Shunting-yard_algorithm
+"""
+
+from typing import Literal
+
+from .balanced_parentheses import balanced_parentheses
+from .stack import Stack
+
+PRECEDENCES: dict[str, int] = {
+    "+": 1,
+    "-": 1,
+    "*": 2,
+    "/": 2,
+    "^": 3,
+}
+ASSOCIATIVITIES: dict[str, Literal["LR", "RL"]] = {
+    "+": "LR",
+    "-": "LR",
+    "*": "LR",
+    "/": "LR",
+    "^": "RL",
+}
+
+def precedence(char: str) -> int:
+    """
+    Return integer value representing an operator's precedence, or
+    order of operation.
+    https://en.wikipedia.org/wiki/Order_of_operations
+    """
+    return PRECEDENCES.get(char, -1)
+
+def associativity(char: str) -> Literal["LR", "RL"]:
+    """
+    Return the associativity of the operator `char`.
+    https://en.wikipedia.org/wiki/Operator_associativity
+    """
+    return ASSOCIATIVITIES[char]
+
+def infix_to_postfix(expression_str: str) -> str:
+    """
+    >>> infix_to_postfix("(1*(2+3)+4))")
+    Traceback (most recent call last):
+        ...
+    ValueError: Mismatched parentheses
+    >>> infix_to_postfix("")
+    ''
+    >>> infix_to_postfix("3+2")
+    '3 2 +'
+    >>> infix_to_postfix("(3+4)*5-6")
+    '3 4 + 5 * 6 -'
+    >>> infix_to_postfix("(1+2)*3/4-5")
+    '1 2 + 3 * 4 / 5 -'
+    >>> infix_to_postfix("a+b*c+(d*e+f)*g")
+    'a b c * + d e * f + g * +'
+    >>> infix_to_postfix("x^y/(5*z)+2")
+    'x y ^ 5 z * / 2 +'
+    >>> infix_to_postfix("2^3^2")
+    '2 3 2 ^ ^'
+    """
+    if not balanced_parentheses(expression_str):
+        raise ValueError("Mismatched parentheses")
+    stack: Stack[str] = Stack()
+    postfix = []
+    for char in expression_str:
+        if char.isalpha() or char.isdigit():
+            postfix.append(char)
+        elif char == "(":
+            stack.push(char)
+        elif char == ")":
+            while not stack.is_empty() and stack.peek() != "(":
+                postfix.append(stack.pop())
+            stack.pop()
+        else:
+            while True:
+                if stack.is_empty():
+                    stack.push(char)
+                    break
+
+                char_precedence = precedence(char)
+                tos_precedence = precedence(stack.peek())
+
+                if char_precedence > tos_precedence:
+                    stack.push(char)
+                    break
+                if char_precedence < tos_precedence:
+                    postfix.append(stack.pop())
+                    continue
+                # Precedences are equal
+                if associativity(char) == "RL":
+                    stack.push(char)
+                    break
+                postfix.append(stack.pop())
+
+    while not stack.is_empty():
+        postfix.append(stack.pop())
+    return " ".join(postfix)
+
+    testmod()
+    expression = "a+b*(c^d-e)^(f+g*h)-i"
+
+    print("Infix to Postfix Notation demonstration:\n")
+    print("Infix notation: " + expression)
+    print("Postfix notation: " + infix_to_postfix(expression))
+
+
+"""
+A Hamming number is a positive integer of the form 2^i*3^j*5^k, for some
+non-negative integers i, j, and k. They are often referred to as regular numbers.
+More info at: https://en.wikipedia.org/wiki/Regular_number.
+"""
+
+def hamming(n_element: int) -> list:
+    """
+    This function creates an ordered list of n length as requested, and afterwards
+    returns the last value of the list. It must be given a positive integer.
+
+    :param n_element: The number of elements on the list
+    :return: The nth element of the list
+
+    >>> hamming(-5)
+    Traceback (most recent call last):
+        ...
+    ValueError: n_element should be a positive number
+    >>> hamming(5)
+    [1, 2, 3, 4, 5]
+    >>> hamming(10)
+    [1, 2, 3, 4, 5, 6, 8, 9, 10, 12]
+    >>> hamming(15)
+    [1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24]
+    """
+    n_element = int(n_element)
+    if n_element < 1:
+        my_error = ValueError("n_element should be a positive number")
+        raise my_error
+
+    hamming_list = [1]
+    i, j, k = (0, 0, 0)
+    index = 1
+    while index < n_element:
+        while hamming_list[i] * 2 <= hamming_list[-1]:
+            i += 1
+        while hamming_list[j] * 3 <= hamming_list[-1]:
+            j += 1
+        while hamming_list[k] * 5 <= hamming_list[-1]:
+            k += 1
+        hamming_list.append(
+            min(hamming_list[i] * 2, hamming_list[j] * 3, hamming_list[k] * 5)
+        )
+        index += 1
+    return hamming_list
+
+
+def pell_number_iterative(subscript: int) -> int:
+    """
+    This function returns the `subscript`-th Pell number iteratively, where
+    `subscript` is a non-negative integer. Pell numbers are defined by the
+    recurrence relation:
+
+    P_0 = 0, P_1 = 1, P_n = 2 * P_(n-1) + P_(n-2)
+
+    https://en.wikipedia.org/wiki/Pell_number
+    https://oeis.org/A000129
+
+    >>> pell_number_iterative(0)
+    0
+    >>> pell_number_iterative(1)
+    1
+    >>> pell_number_iterative(12)
+    13860
+    >>> pell_number_iterative("1")
+    Traceback (most recent call last):
+        ...
+    ValueError: The input must be an integer.
+    >>> pell_number_iterative(-1)
+    Traceback (most recent call last):
+        ...
+    ValueError: The input number must be non-negative.
+    """
+    if not isinstance(subscript, int):
+        raise ValueError("The input must be an integer.")
+
+    if subscript < 0:
+        raise ValueError("The input number must be non-negative.")
+
+    if subscript in (0, 1):
+        return subscript
+
+    prev_prev_num = 0
+    prev_num = 1
+
+    for _ in range(2, subscript + 1):
+        temp = 2 * prev_num + prev_prev_num
+        prev_prev_num = prev_num
+        prev_num = temp
+
+    return prev_num
+
+def pell_number_recursive(subscript: int) -> int:
+    """
+    This function calculates the `subscript`-th Pell number recursively. Due to
+    its recursive nature, this function grows exponentially with `subscript`.
+    For large values of `subscript`, use pell_number_iterative instead.
+
+    >>> pell_number_recursive(0)
+    0
+    >>> pell_number_recursive(1)
+    1
+    >>> pell_number_recursive(12)
+    13860
+    >>> pell_number_recursive("1")
+    Traceback (most recent call last):
+        ...
+    ValueError: The input must be an integer.
+    >>> pell_number_recursive(-1)
+    Traceback (most recent call last):
+        ...
+    ValueError: The input number must be non-negative.
+    """
+    if not isinstance(subscript, int):
+        raise ValueError("The input must be an integer.")
+
+    if subscript < 0:
+        raise ValueError("The input number must be non-negative.")
+
+    if subscript in (0, 1):
+        return subscript
+
+    return 2 * pell_number_recursive(subscript - 1) + pell_number_recursive(
+        subscript - 2
+    )
+
+
+from __future__ import annotations
+
+"""
+Digital Root.
+The digital root (also known as the repeated digital sum) of a non-negative
+integer is the (single digit) value obtained by an iterative process of summing
+digits: on each iteration the digits of the previous result are summed, and the
+process continues until a single-digit number is reached.
+
+For more information see:
+https://en.wikipedia.org/wiki/Digital_root
+"""
+
+def digital_root(number: int) -> int:
+    """
+    Return the digital root of a non-negative integer number.
+
+    The digital root is the single-digit value obtained by repeatedly summing
+    the decimal digits of number until only one digit remains. The input is taken by
+    its absolute value, so negative numbers behave like their positive
+    counterpart.
+
+    >>> digital_root(0)
+    0
+    >>> digital_root(9)
+    9
+    >>> digital_root(38)
+    2
+    >>> digital_root(12345)
+    6
+    >>> digital_root(-45)
+    9
+    >>> digital_root(999999999999)
+    9
+    """
+    number = abs(number)
+    while number >= 10:
+        number = sum(int(digit) for digit in str(number))
+    return number
+
+    doctest.testmod()
+
+
+"""
+Finding the shortest path in 0-1-graph in O(E + V) which is faster than dijkstra.
+0-1-graph is the weighted graph with the weights equal to 0 or 1.
+Link: https://codeforces.com/blog/entry/22276
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+@dataclass
+class Edge:
+    """Weighted directed graph edge."""
+
+    destination_vertex: int
+    weight: int
+
+class AdjacencyList:
+    """Graph adjacency list."""
+
+    def __init__(self, size: int) -> None:
+        self._graph: list[list[Edge]] = [[] for _ in range(size)]
+        self._size = size
+
+    def __getitem__(self, vertex: int) -> Iterator[Edge]:
+        """Get all the vertices adjacent to the given one."""
+        return iter(self._graph[vertex])
+
+    @property
+    def size(self):
+        return self._size
+
+    def add_edge(self, from_vertex: int, to_vertex: int, weight: int) -> None:
+        """
+        >>> g = AdjacencyList(2)
+        >>> g.add_edge(0, 1, 0)
+        >>> g.add_edge(1, 0, 1)
+        >>> list(g[0])
+        [Edge(destination_vertex=1, weight=0)]
+        >>> list(g[1])
+        [Edge(destination_vertex=0, weight=1)]
+        >>> g.add_edge(0, 1, 2)
+        Traceback (most recent call last):
+            ...
+        ValueError: Edge weight must be either 0 or 1.
+        >>> g.add_edge(0, 2, 1)
+        Traceback (most recent call last):
+            ...
+        ValueError: Vertex indexes must be in [0; size).
+        """
+        if weight not in (0, 1):
+            raise ValueError("Edge weight must be either 0 or 1.")
+
+        if to_vertex < 0 or to_vertex >= self.size:
+            raise ValueError("Vertex indexes must be in [0; size).")
+
+        self._graph[from_vertex].append(Edge(to_vertex, weight))
+
+    def get_shortest_path(self, start_vertex: int, finish_vertex: int) -> int | None:
+        """
+        Return the shortest distance from start_vertex to finish_vertex in 0-1-graph.
+              1                  1         1
+         0--------->3        6--------7>------->8
+         |          ^        ^        ^         |1
+         |          |        |        |0        v
+        0|          |0      1|        9-------->10
+         |          |        |        ^    1
+         v          |        |        |0
+         1--------->2<-------4------->5
+              0         1        1
+        >>> g = AdjacencyList(11)
+        >>> g.add_edge(0, 1, 0)
+        >>> g.add_edge(0, 3, 1)
+        >>> g.add_edge(1, 2, 0)
+        >>> g.add_edge(2, 3, 0)
+        >>> g.add_edge(4, 2, 1)
+        >>> g.add_edge(4, 5, 1)
+        >>> g.add_edge(4, 6, 1)
+        >>> g.add_edge(5, 9, 0)
+        >>> g.add_edge(6, 7, 1)
+        >>> g.add_edge(7, 8, 1)
+        >>> g.add_edge(8, 10, 1)
+        >>> g.add_edge(9, 7, 0)
+        >>> g.add_edge(9, 10, 1)
+        >>> g.add_edge(1, 2, 2)
+        Traceback (most recent call last):
+            ...
+        ValueError: Edge weight must be either 0 or 1.
+        >>> g.get_shortest_path(0, 3)
+        0
+        >>> g.get_shortest_path(0, 4)
+        Traceback (most recent call last):
+            ...
+        ValueError: No path from start_vertex to finish_vertex.
+        >>> g.get_shortest_path(4, 10)
+        2
+        >>> g.get_shortest_path(4, 8)
+        2
+        >>> g.get_shortest_path(0, 1)
+        0
+        >>> g.get_shortest_path(1, 0)
+        Traceback (most recent call last):
+            ...
+        ValueError: No path from start_vertex to finish_vertex.
+        """
+        queue = deque([start_vertex])
+        distances: list[int | None] = [None] * self.size
+        distances[start_vertex] = 0
+
+        while queue:
+            current_vertex = queue.popleft()
+            current_distance = distances[current_vertex]
+            if current_distance is None:
+                continue
+
+            for edge in self[current_vertex]:
+                new_distance = current_distance + edge.weight
+                dest_vertex_distance = distances[edge.destination_vertex]
+                if (
+                    isinstance(dest_vertex_distance, int)
+                    and new_distance >= dest_vertex_distance
+                ):
+                    continue
+                distances[edge.destination_vertex] = new_distance
+                if edge.weight == 0:
+                    queue.appendleft(edge.destination_vertex)
+                else:
+                    queue.append(edge.destination_vertex)
+
+        if distances[finish_vertex] is None:
+            raise ValueError("No path from start_vertex to finish_vertex.")
+
+        return distances[finish_vertex]
+
+    doctest.testmod()
+
+
+This PEP introduces a new attribute for the sys module: sys.implementation. The
+attribute holds consolidated information about the implementation of the
+running interpreter. Thus sys.implementation is the source to which the
+standard library may look for implementation-specific information.
+
+The proposal in this PEP is in line with a broader emphasis on making Python
+friendlier to alternate implementations. It describes the new variable and the
+constraints on what that variable contains. The PEP also explains some
+immediate use cases for sys.implementation.
+
+Motivation
+
+For a number of years now, the distinction between Python-the-language and
+CPython (the reference implementation) has been growing. Most of this change is
+due to the emergence of Jython, IronPython, and PyPy as viable alternate
+implementations of Python.
+
+Consider, however, the nearly two decades of CPython-centric Python (i.e. most
+of its existence). That focus has understandably contributed to quite a few
+CPython-specific artifacts both in the standard library and exposed in the
+interpreter. Though the core developers have made an effort in recent years to
+address this, quite a few of the artifacts remain.
+
+Part of the solution is presented in this PEP: a single namespace in which to
+consolidate implementation specifics. This will help focus efforts to
+differentiate the implementation specifics from the language. Additionally, it
+will foster a multiple-implementation mindset.
+
+Proposal
+
+We will add a new attribute to the sys module, called sys.implementation, as an
+object with attribute-access (as opposed to a mapping). It will contain
+implementation-specific information.
+
+The attributes of this object will remain fixed during interpreter execution
+and through the course of an implementation version. This ensures behaviors
+don't change between versions which depend on attributes of sys.implementation.
+
+The object has each of the attributes described in the Required Attributes
+section below. Those attribute names will never start with an underscore. The
+standard library and the language definition will rely only on those required
+attributes.
+
+This proposal takes a conservative approach in requiring only a small number of
+attributes. As more become appropriate, they may be added with discretion, as
+described in Adding New Required Attributes.
+
+While this PEP places no other constraints on sys.implementation, it also
+recommends that no one rely on capabilities outside those described here. The
+only exception to that recommendation is for attributes starting with an
+underscore. Implementers may use those as appropriate to store per-
+implementation data.
+
+Required Attributes
+
+These are attributes in sys.implementation on which the standard library and
+language definition will rely, meaning implementers must define them:
+
+Adding New Required Attributes
+
+In time more required attributes will be added to sys.implementation. However,
+each must have a meaningful use case across all Python implementations in order
+to be considered. This is made most clear by a use case in the standard library
+or language specification.
+
+All proposals for new required attributes will go through the normal PEP
+process. Such a PEP need not be long, just long enough. It will need to
+sufficiently spell out the rationale for the new attribute, its use cases, and
+the impact it will have on the various Python implementations.
+
+Version Format
+
+A main point of sys.implementation is to contain information that will be used
+internally in the standard library. In order to facilitate the usefulness of
+the version attribute, its value should be in a consistent format across
+implementations.
+
+As such, the format of sys.implementation.version will follow that of
+sys.version_info, which is effectively a named tuple. It is a familiar format
+and generally consistent with normal version format conventions.
+
+Rationale
+
+The status quo for implementation-specific information gives us that
+information in a more fragile, harder to maintain way. It is spread out over
+different modules or inferred from other information, as we see with
+platform.python_implementation().
+
+This PEP is the main alternative to that approach. It consolidates the
+implementation-specific information into a single namespace and makes explicit
+that which was implicit.
+
+Type Considerations
+
+It's very easy to get bogged down in discussions about the type of
+sys.implementation. However, its purpose is to support the standard library and
+language definition. As such, there isn't much that really matters regarding
+its type, as opposed to a feature that would be more generally used. Thus
+characteristics like immutability and sequence-ness have been disregarded.
+
+The only real choice has been between an object with attribute access and a
+mapping with item access. This PEP espouses dotted access to reflect the
+relatively fixed nature of the namespace.
+
+Non-Required Attributes
+
+Earlier versions of this PEP included a required attribute called metadata that
+held any non-required, per-implementation data . However, this proved to be an
+unnecessary addition considering the purpose of sys.implementation.
+
+Ultimately, non-required attributes are virtually ignored in this PEP. They
+have no impact other than that careless use may collide with future required
+attributes. That, however, is but a marginal concern for sys.implementation.
+
+Why a Part of ``sys``?
+
+The sys module holds the new namespace because sys is the depot for
+interpreter-centric variables and functions. Many implementation-specific
+attributes are already found in sys.
+
+Why Strict Constraints on Any of the Values?
+
+As already noted in Version Format, values in sys.implementation are intended
+for use by the standard library. Constraining those values, essentially
+specifying an API for them, allows them to be used consistently, regardless of
+how they are otherwise implemented. However, care should be taken to not over-
+specify the constraints.
+
+Discussion
+
+The topic of sys.implementation came up on the python-ideas list in 2009, where
+the reception was broadly positive . I revived the discussion recently while
+working on a pure-python imp.get_tag() . Discussion has been ongoing . The
+messages in issue #14673 are also relevant.
+
+A good part of the recent discussion centered on the type to use for
+sys.implementation.
+
+Use-cases
+
+platform.python_implementation()
+
+The platform module determines the python implementation by looking for clues
+in a couple different sys variables . However, this approach is fragile,
+requiring changes to the standard library each time an implementation changes.
+Beyond that, support in platform is limited to those implementations that core
+developers have blessed by special-casing them in the platform module.
+
+Another concern is that the platform module is part of the stdlib, which
+ideally should minimize implementation details such as would be moved to
+sys.implementation.
+
+Any overlap between sys.implementation and the platform module would simply
+defer to sys.implementation (with the same interface in platform wrapping it).
+
+Cache Tag Generation in Frozen Importlib
+
+The cache tag defined in Python/import.c was hard-coded <3147#proposal> to
+"cpython" MAJOR MINOR. For importlib the options are either hard-coding it in
+the same way, or guessing the implementation in the same way as does
+platform.python_implementation().
+
+As long as the hard-coded tag is limited to CPython-specific code, it is
+livable. However, inasmuch as other Python implementations use the importlib
+code to work with the module cache, a hard-coded tag would become a problem.
+
+Directly using the platform module in this case is a non-starter. Any module
+used in the importlib bootstrap must be built-in or frozen, neither of which
+apply to the platform module. This is the point that led to the recent interest
+in sys.implementation.
+
+Regardless of the outcome for the implementation name used, another problem
+relates to the versi
+
+
+Introduction
+
+This PEP describes the "range literal" proposal for Python 2.0. This PEP tracks
+the status and ownership of this feature, slated for introduction in Python
+2.0. It contains a description of the feature and outlines changes necessary to
+support the feature. This PEP summarizes discussions held in mailing list
+forums, and provides URLs for further information, where appropriate. The CVS
+revision history of this file contains the definitive historical record.
+
+List ranges
+
+Ranges are sequences of numbers of a fixed stepping, often used in for-loops.
+The Python for-loop is designed to iterate over a sequence directly:
+
+However, this solution is not always prudent. Firstly, problems arise when
+altering the sequence in the body of the for-loop, resulting in the for-loop
+skipping items. Secondly, it is not possible to iterate over, say, every second
+element of the sequence. And thirdly, it is sometimes necessary to process an
+element based on its index, which is not readily available in the above
+construct.
+
+For these instances, and others where a range of numbers is desired, Python
+provides the range builtin function, which creates a list of numbers. The range
+function takes three arguments, *start*, *end* and *step*. *start* and *step*
+are optional, and default to 0 and 1, respectively.
+
+Or, to start at the second element of l and processing only every second
+element from then on:
+
+Slice Indices
+
+In Python, a sequence can be indexed in one of two ways: retrieving a single
+item, or retrieving a range of items. Retrieving a range of items results in a
+new object of the same type as the original sequence, containing zero or more
+items from the original sequence. This is done using a "range notation":
+
+The third "argument" to the slice syntax is exactly the same as the *step*
+argument to range(). The underlying mechanisms of the standard, and these
+extended slices, are sufficiently different and inconsistent that many classes
+and extensions outside of mathematical packages do not implement support for
+the extended variant. While this should be resolved, it is beyond the scope of
+this PEP.
+
+Extended slices do show, however, that there is already a perfectly valid and
+applicable syntax to denote ranges in a way that solve all of the earlier
+stated disadvantages of the use of the range() function:
+
+The Proposed Solution
+
+The proposed implementation of range-literals combines the syntax for list
+literals with the syntax for (extended) slices, to form range literals:
+
+Reference Implementation
+
+The proposed implementation can be found on SourceForge . It adds a new
+bytecode, BUILD_RANGE, that takes three arguments from the stack and builds a
+list on the bases of those. The list is pushed back on the stack.
+
+The use of a new bytecode is necessary to be able to build ranges based on
+other calculations, whose outcome is not known at compile time.
+
+The code introduces two new functions to listobject.c, which are currently
+hovering between private functions and full-fledged API calls.
+
+PyList_FromRange() builds a list from start, end and step, returning NULL if an
+error occurs. Its prototype is:
+
+PyList_GetLenOfRange() is a helper function used to determine the length of a
+range. Previously, it was a static function in bltinmodule.c, but is now
+necessary in both listobject.c and bltinmodule.c (for xrange). It is made non-
+static solely to avoid code duplication. Its prototype is:
+
+
+"""
+Conversion of length units.
+Available Units:
+Metre, Kilometre, Megametre, Gigametre,
+Terametre, Petametre, Exametre, Zettametre, Yottametre
+
+USAGE :
+-> Import this file into their respective project.
+-> Use the function length_conversion() for conversion of length units.
+-> Parameters :
+    -> value : The number of from units you want to convert
+    -> from_type : From which type you want to convert
+    -> to_type : To which type you want to convert
+
+REFERENCES :
+-> Wikipedia reference: https://en.wikipedia.org/wiki/Meter
+-> Wikipedia reference: https://en.wikipedia.org/wiki/Kilometer
+-> Wikipedia reference: https://en.wikipedia.org/wiki/Orders_of_magnitude_(length)
+"""
+
+UNIT_SYMBOL = {
+    "meter": "m",
+    "kilometer": "km",
+    "megametre": "Mm",
+    "gigametre": "Gm",
+    "terametre": "Tm",
+    "petametre": "Pm",
+    "exametre": "Em",
+    "zettametre": "Zm",
+    "yottametre": "Ym",
+}
+# Exponent of the factor(meter)
+METRIC_CONVERSION = {
+    "m": 0,
+    "km": 3,
+    "Mm": 6,
+    "Gm": 9,
+    "Tm": 12,
+    "Pm": 15,
+    "Em": 18,
+    "Zm": 21,
+    "Ym": 24,
+}
+
+def length_conversion(value: float, from_type: str, to_type: str) -> float:
+    """
+    Conversion between astronomical length units.
+
+    >>> length_conversion(1, "meter", "kilometer")
+    0.001
+    >>> length_conversion(1, "meter", "megametre")
+    1e-06
+    >>> length_conversion(1, "gigametre", "meter")
+    1000000000
+    >>> length_conversion(1, "gigametre", "terametre")
+    0.001
+    >>> length_conversion(1, "petametre", "terametre")
+    1000
+    >>> length_conversion(1, "petametre", "exametre")
+    0.001
+    >>> length_conversion(1, "terametre", "zettametre")
+    1e-09
+    >>> length_conversion(1, "yottametre", "zettametre")
+    1000
+    >>> length_conversion(4, "wrongUnit", "inch")
+    Traceback (most recent call last):
+      ...
+    ValueError: Invalid 'from_type' value: 'wrongUnit'.
+    Conversion abbreviations are: m, km, Mm, Gm, Tm, Pm, Em, Zm, Ym
+    """
+
+    from_sanitized = from_type.lower().strip("s")
+    to_sanitized = to_type.lower().strip("s")
+
+    from_sanitized = UNIT_SYMBOL.get(from_sanitized, from_sanitized)
+    to_sanitized = UNIT_SYMBOL.get(to_sanitized, to_sanitized)
+
+    if from_sanitized not in METRIC_CONVERSION:
+        msg = (
+            f"Invalid 'from_type' value: {from_type!r}.\n"
+            f"Conversion abbreviations are: {', '.join(METRIC_CONVERSION)}"
+        )
+        raise ValueError(msg)
+    if to_sanitized not in METRIC_CONVERSION:
+        msg = (
+            f"Invalid 'to_type' value: {to_type!r}.\n"
+            f"Conversion abbreviations are: {', '.join(METRIC_CONVERSION)}"
+        )
+        raise ValueError(msg)
+    from_exponent = METRIC_CONVERSION[from_sanitized]
+    to_exponent = METRIC_CONVERSION[to_sanitized]
+    exponent = 1
+
+    if from_exponent > to_exponent:
+        exponent = from_exponent - to_exponent
+    else:
+        exponent = -(to_exponent - from_exponent)
+
+    return value * pow(10, exponent)
+
+    testmod()
