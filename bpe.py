@@ -35,7 +35,11 @@ class BPETokenizer:
     def __init__(self, merges=None, specials=None):
         self.merges = [tuple(m) for m in (merges or [])]
         self.specials = list(specials or [])
-        self.vocab = BASE_CHARS + ["".join(m) for m in self.merges] + self.specials
+        merged = ["".join(m) for m in self.merges]
+        # A special that is already a merge (e.g. the v5 chat markers) reuses that id,
+        # as web/gpt.js does; appending it again would give ids past the model's vocab.
+        merged_set = set(merged)
+        self.vocab = BASE_CHARS + merged + [s for s in self.specials if s not in merged_set]
         self.stoi = {t: i for i, t in enumerate(self.vocab)}
         self.ranks = {m: r for r, m in enumerate(self.merges)}
         self.cache = {}
