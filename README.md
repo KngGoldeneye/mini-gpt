@@ -26,7 +26,7 @@ the default:
 | v3 Plus — 15.8M Base | `web/model.*` | live (default), val loss 2.502, perplexity 12.2 |
 | v3 Pro — 15.8M Python Q&A | `web/model_v3_pro.*` | live, val loss 1.432, perplexity 4.19 |
 | v3 Pro Max — 15.8M Enhanced Q&A | `web/model_v3_pro_max.*` | coming soon (v3 Pro + miniGPT Studio data via `prepare_sft.py --extra_dir`) |
-| v4 — 35.6M Python Logic | `web/model_v4.*` | coming soon (trained from the `v4` branch) |
+| v4 — 35.6M Python Logic | `web/model_v4.*` | live, step 9,900 (best checkpoint), validation loss 2.532 (perplexity 12.58) on held-out pre-training text |
 | v5 Chat — 35.6M Everyday Chatbot | `web/model_v5_chat.*` | live, step 1,000 (best checkpoint), chat validation loss 2.824 (perplexity 16.84) on assistant replies |
 | v3, v2, v1 | `web/model_v3.*`, `web/model_v2.*`, `web/model_v1.*` | earlier models |
 
@@ -296,6 +296,25 @@ not comparable with v3_plus's 12.2 on raw pre-training text. The model learned t
 shape of an answer (restate the API, explain it, show code, stop at
 `<|endoftext|>`), not new knowledge: it often names the right module but the wrong
 function, so check its answers.
+
+### v4 Python Logic (live)
+
+The same 35.6M architecture as v5 Chat, pre-trained on 85 MB of Python code and
+prose (22.1M tokens; 51% code, 49% prose, from the CPython library and tests,
+TheAlgorithms, NumPy, SciPy, pandas, scikit-learn and others). It resumed from step
+3,000 and trained on a Colab T4 with a 512-token context and peak learning rate
+6e-4 with cosine decay. The best checkpoint is **step 9,900**, validation loss
+**2.532 (perplexity 12.58)** on held-out pre-training text.
+
+The int8 export check on 16K validation tokens gives loss 2.4839 in float32 and
+2.4838 after quantising, with the same top prediction 99.4% of the time. The
+JavaScript engine matches PyTorch to 6.7e-6 on the logits. The validation sets
+differ between runs, so compare these numbers with v3 and v5 Chat only as a rough
+guide.
+
+It learns the shape of Python well and uses library APIs more convincingly than
+v3, but it is still a pattern-matcher: code can look right and still compute the
+wrong thing.
 
 ### v5 Chat (live)
 
