@@ -107,7 +107,7 @@ export const MODELS = [
     kind: "chat",                      // multi-turn chat bubbles; <|user|> / <|assistant|> / <|endoftext|>
     tagline: "A 35.6-million-parameter chatbot trained from scratch on everyday English, then taught to chat. Say hello, ask an everyday “how” or “why” question, or ask for ideas. Open the token inspector to see how it picks each word.",
     data: "Pre-training: 110.9 MB (29.5M tokens) of Simple English Wikipedia, Cosmopedia stories and explanations and SODA everyday dialogues. Chat fine-tuning: 13,931 conversations (3M tokens) from everyday conversations, OpenAssistant 2, Dolly and hand-written examples.",
-    training: "Pre-trained from scratch (10 layers, 8 heads, d_model 512, 1,024-token context), then fine-tuned on multi-turn chats with the loss counted on the assistant’s replies only (learning rate 2e-4, early stopping).",
+    training: "Pre-trained from scratch (10 layers, 8 heads, d_model 512, 1,024-token context), then fine-tuned on multi-turn chats with the loss counted on the assistant’s replies only (learning rate 1e-4, early stopping after the best checkpoint at step 1,000).",
     valNote: "on held-out assistant replies",
     mistakes: "It learned how a friendly reply sounds much better than what is true. It makes up facts, loses track of long conversations and is not a source of advice: double-check anything important.",
     welcome: "Say hello, ask an everyday “how” or “why” question, or ask for ideas. I’m small, so I make mistakes — please double-check anything important.",
