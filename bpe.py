@@ -8,7 +8,8 @@ How it works:
      becomes its own chunk ("\\n        "), which helps a lot with Python code.
   2. Start from single characters (printable ASCII plus newline).
   3. Repeatedly merge the most frequent adjacent pair of tokens into a new
-     token, recording each merge, until the target number of merges is reached.
+     token, recording each merge, until the target number of merges is reached
+     (v4: 8,192 merges, vocabulary 96 + 8,192 = 8,288; v3 used 4,096).
 Encoding replays the merges in the order they were learned. Decoding just
 concatenates token strings.
 """
@@ -39,7 +40,7 @@ class BPETokenizer:
 
     # ---------- training ----------
     @classmethod
-    def train(cls, text, num_merges=4096, verbose=True):
+    def train(cls, text, num_merges=8192, verbose=True):
         chunks = Counter(PATTERN.findall(normalize(text)))
         words = [list(w) for w in chunks]          # each chunk as a list of tokens
         freqs = list(chunks.values())
@@ -122,7 +123,7 @@ if __name__ == "__main__":
     import sys, time
     text = open(sys.argv[1] if len(sys.argv) > 1 else "data/train.txt").read()
     t0 = time.time()
-    tok = BPETokenizer.train(text, num_merges=int(sys.argv[2]) if len(sys.argv) > 2 else 4096)
+    tok = BPETokenizer.train(text, num_merges=int(sys.argv[2]) if len(sys.argv) > 2 else 8192)
     print(f"trained in {time.time() - t0:.1f}s, vocab size {len(tok)}")
     ids = tok.encode(text)
     assert tok.decode(ids) == normalize(text), "round-trip failed"

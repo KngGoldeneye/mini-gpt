@@ -1,7 +1,9 @@
 """
-Mini-GPT (v2 architecture, v3 size): a small decoder-only (causal) transformer
-with modern components. v3 defaults: 8 layers, 8 heads, d_model 384, SwiGLU 1024,
-4,192-token vocabulary, 512-token context, about 15.8M parameters.
+Mini-GPT (v2 architecture, v4 size): a small decoder-only (causal) transformer
+with modern components. v4 defaults: 10 layers, 8 heads (head size 64), d_model
+512, SwiGLU 1360, 8,288-token vocabulary, 512-token context, about 35.6M
+parameters (31.4M in the transformer blocks plus a 4.2M tied embedding).
+v3 was 8 layers, 8 heads, d_model 384, SwiGLU 1024, vocabulary 4,192 (15.8M).
 
   - RoPE (rotary position embeddings): position is encoded by rotating each
     query/key pair by an angle proportional to its position, so attention
@@ -20,12 +22,12 @@ import torch.nn.functional as F
 
 @dataclass
 class GPTConfig:
-    vocab_size: int = 4192     # 96 base characters + 4,096 BPE merges
+    vocab_size: int = 8288     # 96 base characters + 8,192 BPE merges
     block_size: int = 512      # context length, in tokens
-    n_layer: int = 8
+    n_layer: int = 10
     n_head: int = 8
-    n_embd: int = 384
-    mlp_hidden: int = 1024     # SwiGLU hidden size (~8/3 x n_embd)
+    n_embd: int = 512
+    mlp_hidden: int = 1360     # SwiGLU hidden size (~8/3 x n_embd, rounded to a multiple of 8)
     dropout: float = 0.1
     rope_base: float = 10000.0
     norm_eps: float = 1e-5

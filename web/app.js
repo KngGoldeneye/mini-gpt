@@ -11,7 +11,12 @@ const els = {
   bars: $("bars"), heads: $("heads"), attnCtx: $("attn-ctx"), headsNote: $("heads-note"),
 };
 const TOP_N = 12;            // rows shown in the probability chart
-const KEEP_ATTENTION = 400;  // keep attention maps for the most recent tokens only (64 heads x 512 each for v3)
+// Attention maps are kept for the most recent tokens only. Each token's map holds
+// n_layer x n_head x (up to) block_size 16-bit weights, so the number kept is set from a
+// fixed memory budget once the model is loaded: 400 tokens for v3 (8 x 8 heads), 320 for
+// v4 (10 x 8 heads), at a 512-token context.
+const ATTENTION_BUDGET = 400 * 64 * 512 * 2;   // bytes (~26 MB)
+let KEEP_ATTENTION = 400;
 const DELAY = { slow: 650, normal: 60, fast: 0 };
 
 let model, tok;
@@ -412,6 +417,7 @@ bindOut(els.len, els.lenOut, (v) => v);
     model = await GPT.load("web/");
     tok = model.tokenizer;
     const m = model.meta, c = model.cfg;
+    KEEP_ATTENTION = Math.max(50, Math.floor(ATTENTION_BUDGET / (c.n_layer * c.n_head * c.block_size * 2)));
     els.stats.textContent = `${(model.numParams() / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${tok.vocab.length.toLocaleString()}-token vocabulary and a ${c.block_size}-token context window that slides for longer text. Trained for ${m.step.toLocaleString()} steps; validation perplexity ${Math.exp(m.val_loss).toFixed(1)}.`;
     renderPromptChips();
     els.go.disabled = els.step.disabled = false;

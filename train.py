@@ -1,16 +1,18 @@
 """
 Train Mini-GPT on <data_dir>/train.txt, evaluate on <data_dir>/val.txt.
-Defaults are the v3 model (8 layers, 8 heads, d_model 384, 4,096 BPE merges, ~15.8M params).
+Defaults are the v4 model (10 layers, 8 heads, d_model 512, SwiGLU 1360, 8,192 BPE merges,
+~35.6M params, of which 31.4M are in the transformer blocks).
 
   python train.py                                # local: data/ -> checkpoints/
   python train.py --iters 3000 --lr 8e-4
   python train.py --reuse_tokenizer --resume     # continue after an interruption
-  python train.py --out_dir /content/drive/MyDrive/tiny_model   # e.g. Google Colab
+  python train.py --out_dir /content/drive/MyDrive/mini_gpt_v4   # e.g. Google Colab
 
 Paths and device come from runtime.py: --data_dir / MINI_GPT_DATA_DIR,
 --out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > tpu > mps > cpu).
-Mixed precision: float16 + gradient scaling on CUDA; bfloat16 on TPU, through
-PyTorch/XLA ("xla" device) or the native PyTorch "tpu" device.
+Mixed precision: on CUDA, bfloat16 where the GPU supports it natively (Ampere and newer,
+e.g. an RTX 5060 Ti) and float16 + gradient scaling otherwise (e.g. a T4); bfloat16 on
+TPU, through PyTorch/XLA ("xla" device) or the native PyTorch "tpu" device.
 
 Everything is written to the output directory as training goes, so a
 disconnect loses at most --save_every steps:
@@ -32,11 +34,13 @@ p.add_argument("--data_dir", default=None, help="folder with train.txt and val.t
 p.add_argument("--out_dir", default=None, help="folder for checkpoints, tokenizer, logs (default: checkpoints)")
 p.add_argument("--device", default=None, help="auto (default), cuda, tpu, mps or cpu")
 p.add_argument("--amp", choices=["auto", "on", "off"], default="auto",
-               help="mixed precision: float16 on CUDA, bfloat16 on TPU; auto = on for CUDA and TPU")
+               help="mixed precision; auto = on for CUDA and TPU")
+p.add_argument("--amp_dtype", choices=["auto", "float16", "bfloat16"], default="auto",
+               help="auto = bfloat16 on TPU and on CUDA GPUs with native bfloat16 (Ampere+), else float16")
 p.add_argument("--iters", type=int, default=1600)
 p.add_argument("--batch_size", type=int, default=16)
 p.add_argument("--block_size", type=int, default=512)
-p.add_argument("--lr", type=float, default=1e-3)
+p.add_argument("--lr", type=float, default=6e-4)
 p.add_argument("--min_lr", type=float, default=1e-4)
 p.add_argument("--warmup", type=int, default=150)
 p.add_argument("--weight_decay", type=float, default=0.1)
@@ -46,11 +50,11 @@ p.add_argument("--short_block", type=int, default=256,
                help="train at this shorter context first (faster on CPU), then switch to --block_size")
 p.add_argument("--short_frac", type=float, default=0.7,
                help="fraction of steps at --short_block; 0 trains at full context throughout")
-p.add_argument("--n_layer", type=int, default=8)
+p.add_argument("--n_layer", type=int, default=10)
 p.add_argument("--n_head", type=int, default=8)
-p.add_argument("--n_embd", type=int, default=384)
-p.add_argument("--mlp_hidden", type=int, default=1024)
-p.add_argument("--merges", type=int, default=4096)
+p.add_argument("--n_embd", type=int, default=512)
+p.add_argument("--mlp_hidden", type=int, default=1360)
+p.add_argument("--merges", type=int, default=8192)
 p.add_argument("--compile", action="store_true", help="torch.compile the model (faster on GPU; ignored on TPU)")
 p.add_argument("--eval_every", type=int, default=100)
 p.add_argument("--save_every", type=int, default=None, help="steps between last.pt saves (default: eval_every)")
@@ -64,6 +68,13 @@ args = p.parse_args()
 save_every = args.save_every or args.eval_every
 
 # ---------- environment ----------
+def native_bf16(d):
+    try:
+        return torch.cuda.is_bf16_supported(including_emulation=False)
+    except TypeError:                            # older PyTorch: no emulation flag
+        return torch.cuda.get_device_capability(d)[0] >= 8
+
+
 DATA, OUT = runtime.data_dir(args.data_dir), runtime.out_dir(args.out_dir)
 dev = runtime.device(args.device)
 torch.manual_seed(1337)
@@ -73,7 +84,12 @@ if dev.type == "cuda":
     torch.backends.cuda.matmul.allow_tf32 = True     # faster matmuls on Ampere+ (no effect on T4)
 on_xla, on_tpu = runtime.is_xla(dev), runtime.is_tpu(dev)
 use_amp = args.amp == "on" or (args.amp == "auto" and (dev.type == "cuda" or on_tpu))
-amp_dtype = torch.bfloat16 if on_tpu else torch.float16
+if args.amp_dtype != "auto":
+    amp_dtype = getattr(torch, args.amp_dtype)
+elif on_tpu or (dev.type == "cuda" and native_bf16(dev)):
+    amp_dtype = torch.bfloat16                   # float32's range: no gradient scaler needed
+else:
+    amp_dtype = torch.float16                    # e.g. T4 (Turing): no native bfloat16
 if use_amp and runtime.is_native_tpu(dev) and not runtime.autocast_works("tpu", amp_dtype):
     print("note: torch.autocast('tpu', bfloat16) isn't supported by this backend; training in float32")
     use_amp = False

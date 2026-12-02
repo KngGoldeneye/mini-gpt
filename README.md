@@ -8,6 +8,11 @@ The website runs **v3_plus**: the 15.8M-parameter v3 model trained longer on 36 
 of Python code and documentation on a free Colab T4 GPU, reaching validation loss
 2.502 (perplexity 12.2). Training instructions are in [`colab_setup.md`](colab_setup.md).
 
+> **This is the `v4` development branch.** The code defaults here are v4: a
+> 35.6M-parameter model (10 layers x 8 heads, d_model 512, 8,192 BPE merges)
+> trained on an 85 MB corpus. It has not been trained yet; `web/` on this branch
+> still holds the live v3_plus weights. `main` is unchanged and serves the website.
+
 **Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
 
 The web demo runs the trained model in plain JavaScript, with no server. Type a
@@ -23,13 +28,13 @@ prompt and watch it write one token at a time, then click any token to see:
 
 | File | What it does |
 |---|---|
-| `prepare_data.py` | Downloads 42 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~36 MB, de-duplicated, half code and half prose |
-| `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
+| `prepare_data.py` | Downloads 86 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~85 MB, de-duplicated, half code and half prose |
+| `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (v4: 8,192 merges, vocab 8,288) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
-| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; float16 mixed precision on CUDA, bfloat16 on TPU |
+| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; bfloat16 mixed precision on Ampere+ GPUs and TPU, float16 on older GPUs such as the T4 |
 | `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty |
-| `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
+| `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`; 6 MB for v2, 16 MB for v3, 36 MB for v4) and checks the quality loss |
 | `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript |
 | `tests/` | JavaScript vs PyTorch parity check, sliding-window test, preset-prompt benchmark |
 | `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
@@ -37,19 +42,22 @@ prompt and watch it write one token at a time, then click any token to see:
 
 ### Models
 
-| | v2 | v3 / v3_plus (on the website, code default) |
-|---|---|---|
-| Parameters | 5.87M | 15.77M |
-| Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 |
-| SwiGLU hidden size | 576 | 1,024 |
-| Vocabulary | 3,096 (3,000 merges) | 4,192 (4,096 merges), 3.5 characters per token |
-| Training data | 6 MB | 36 MB (10.2M tokens) |
-| Browser weights (int8) | 6.0 MB | 15.9 MB |
+| | v2 | v3 / v3_plus (on the website) | v4 (this branch, code default) |
+|---|---|---|---|
+| Parameters | 5.87M | 15.77M | 35.63M (31.39M in the blocks) |
+| Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 | 10 / 8 / 512 |
+| SwiGLU hidden size | 576 | 1,024 | 1,360 |
+| Vocabulary | 3,096 (3,000 merges) | 4,192 (4,096 merges), 3.5 characters per token | 8,288 (8,192 merges), 3.8 characters per token |
+| Training data | 6 MB | 36 MB (10.2M tokens) | 85 MB (22.1M tokens) |
+| Browser weights (int8) | 6.0 MB | 15.9 MB | 35.9 MB |
+| Speed in Node (one CPU core) | ~65 tokens/s | ~23 tokens/s | ~12 tokens/s |
 
 Both use RoPE (so the browser can slide the context window without recomputing),
 pre-norm RMSNorm, SwiGLU, tied input/output embeddings, no biases, and a 512-token
-context. `web/gpt.js` reads the sizes from `web/model.json`, so either model runs
-in the same page.
+context. `web/gpt.js` reads the sizes from `web/model.json`, so any of them runs
+in the same page. (v4's speed was measured with random weights of the right size;
+a 768-token context was about 25% slower per token once the window filled, so v4
+keeps 512.)
 
 ## Quick start
 
@@ -65,15 +73,15 @@ python generate.py -i                                               # interactiv
 ## Rebuild from scratch
 
 ```bash
-python prepare_data.py --download   # ~1 minute: fetch pinned sources, build data/ (~36 MB)
-python train.py                     # saves checkpoints/model.pt + tokenizer.json (use a GPU for v3)
+python prepare_data.py --download   # ~1-2 minutes: fetch pinned sources, build data/ (~85 MB)
+python train.py                     # saves checkpoints/model.pt + tokenizer.json (use a GPU for v4)
 python export_web.py                # updates the web demo
 ```
 
 The training data is built rather than stored in git. Every source is pinned to
 an exact git commit or PyPI release with its SHA-256, and the build is
-deterministic: it should print `sha256: train.txt eb017879e2c46860, val.txt
-9cef0d5d47f34840`. Sources are cached in `.cache/sources`; `data/manifest.json`
+deterministic: it should print `sha256: train.txt c7f35b0413679540, val.txt
+6d4c77f0e765839a` followed by `sha256 check: matches the reference build`. Sources are cached in `.cache/sources`; `data/manifest.json`
 records what went in.
 
 If training is interrupted, `python train.py --resume` (with the same flags)
@@ -195,12 +203,24 @@ CPU can train in an hour.
 
 ## Data sources
 
-- Code: the CPython 3.14 standard library (PSF), [TheAlgorithms/Python](https://github.com/TheAlgorithms/Python)
-  (MIT), and 39 MIT/BSD libraries including Django, SQLAlchemy, SymPy, NetworkX,
-  Flask, Click, Jinja2, Werkzeug, pytest, mypy, Sphinx, Pygments, IPython and Twisted
-  (each capped at 0.9 MB so none dominates)
-- Prose: the CPython documentation (PSF), every PEP (public domain / CC0), and the
-  documentation shipped with those libraries
+v4 (this branch), about 85 MB, 51% code and 49% prose:
+
+- Code (43.7M characters): the CPython 3.14 standard library and a 3 MB sample of
+  its test suite (PSF); algorithm collections with docstrings and doctests
+  ([TheAlgorithms/Python](https://github.com/TheAlgorithms/Python) and
+  [keon/algorithms](https://github.com/keon/algorithms), MIT); 4 MB of tutorial-style
+  examples that interleave explanation and code (scikit-learn, Matplotlib and PyTorch
+  tutorial galleries, statsmodels and Peter Norvig's pytudes notebooks); and 49
+  MIT/BSD/PSF libraries including NumPy, SciPy, pandas, scikit-learn, statsmodels,
+  Django, SQLAlchemy, SymPy, Flask, pytest, mypy, Sphinx, Twisted and Textual (each
+  capped at 1.2 MB so none dominates)
+- Prose (41.6M characters): the CPython documentation (PSF) and developer's guide
+  (CC0), every PEP (public domain / CC0), and the user guides and references of
+  those libraries plus FastAPI, Typer, SQLModel, pydantic, PyTorch, Astropy, spaCy,
+  Django REST framework, Bokeh, Wagtail, Jupyter, conda, pip, setuptools and others
+  (release notes and changelogs are left out)
+
+v3 used 42 of the same sources (36 MB).
 
 The full list with versions, and every licence text, is in `THIRD_PARTY_NOTICES.md`
 (generated with `python prepare_data.py --notices`).

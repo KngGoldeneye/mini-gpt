@@ -1,5 +1,5 @@
 """
-Build the training corpus (~37 MB, de-duplicated, about half code and half prose)
+Build the v4 training corpus (~85 MB, de-duplicated, about half code and half prose)
 from pinned, permissively licensed sources, in one command:
 
   python prepare_data.py --download
@@ -8,13 +8,21 @@ That fetches anything missing into a source cache (default .cache/sources, or
 --sources DIR / MINI_GPT_SOURCES), then writes train.txt, val.txt and
 manifest.json to data/ (or --data_dir / MINI_GPT_DATA_DIR). Later runs without
 --download reuse the cache. Every source is pinned to an exact git commit or
-PyPI release (with its SHA-256), so builds are reproducible.
+PyPI release (with its SHA-256), so builds are reproducible: the build prints the
+SHA-256 of train.txt and val.txt and checks them against the reference build.
 
-  Code : CPython 3.14.0 standard library (PSF), TheAlgorithms/Python (MIT), and
-         39 well-documented MIT/BSD libraries (Django, SQLAlchemy, SymPy, Flask,
-         Click, pytest, mypy, Sphinx, Twisted, ...), each capped so none dominates.
-  Prose: CPython documentation (PSF), every PEP (public domain / CC0), and the
-         documentation shipped with those libraries.
+  Code : CPython 3.14.0 standard library and a sample of its test suite (PSF);
+         algorithm collections with docstrings (TheAlgorithms/Python and
+         keon/algorithms, MIT); tutorial-style examples that interleave
+         explanation and code (scikit-learn, Matplotlib and PyTorch tutorial
+         galleries, statsmodels and Peter Norvig's pytudes notebooks); and 49 well-documented MIT/BSD/PSF
+         libraries (NumPy, SciPy, pandas, scikit-learn, Django, SQLAlchemy, SymPy,
+         Flask, pytest, mypy, ...), each capped so none dominates.
+  Prose: CPython documentation (PSF) and developer's guide (CC0), every PEP
+         (public domain / CC0), and the
+         user guides, tutorials and references of those libraries plus FastAPI,
+         Typer, SQLModel, pydantic, PyTorch, Bokeh, Wagtail, pip, setuptools,
+         Poetry, MkDocs and others.
 
 reStructuredText and Markdown markup are stripped so only clean paragraphs,
 headings and lists remain; code blocks are dropped from prose. Licence headers
@@ -37,7 +45,99 @@ GIT_SOURCES = {
     "peps": ("https://github.com/python/peps", "4a98ef2d6cccc1d5c610166e5afba145f3690b0c", ["/peps/"],
              "public domain / CC0-1.0"),
     "algos": ("https://github.com/TheAlgorithms/Python", "30507bbe41397065728167fb09aa820f9fce8dc7", None, "MIT"),
+    # v4 additions
+    "keon-algorithms": ("https://github.com/keon/algorithms", "bd1d152f9ec7331c69be662831610b003b10fc7a",
+                        ["/algorithms/", "/LICENSE"], "MIT"),
+    "pytudes": ("https://github.com/norvig/pytudes", "aa11a73fa46ed2e50d30662901b3f78f84d3e8c6",
+                ["/ipynb/*.ipynb", "/py/", "/LICENSE"], "MIT"),
+    "numpy": ("https://github.com/numpy/numpy", "04e08007c7aa73513a1c06455a8f74848e3a953b",
+              ["/numpy/", "/doc/source/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "scipy": ("https://github.com/scipy/scipy", "9345fe2eea062b91c2572f27568674196f6d5d89",
+              ["/scipy/", "/doc/source/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "pandas": ("https://github.com/pandas-dev/pandas", "28e12c15e627de9d920fc80103dbed9721b26df2",
+               ["/pandas/", "/doc/source/", "/LICENSE"], "BSD-3-Clause"),
+    "scikit-learn": ("https://github.com/scikit-learn/scikit-learn", "990620c9c9e9b331e18da617dfb0c7ebddfe5a96",
+                     ["/sklearn/", "/doc/", "/examples/", "/COPYING"], "BSD-3-Clause"),
+    "statsmodels": ("https://github.com/statsmodels/statsmodels", "976b82491fc97299e5e531a88b347f99244cb281",
+                    ["/statsmodels/", "/docs/source/", "/examples/notebooks/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "matplotlib": ("https://github.com/matplotlib/matplotlib", "20e873702be01a4e9f2a340aebe19209be824751",
+                   ["/doc/", "/galleries/", "/lib/matplotlib/", "/LICENSE/LICENSE"], "Matplotlib License (PSF-based)"),
+    "dask": ("https://github.com/dask/dask", "62beea4a7024b1ff384ddd8901c14463de45288d",
+             ["/dask/", "/docs/source/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "celery": ("https://github.com/celery/celery", "e3179b4c2c467d6f364427700f4c786159d083f3",
+               ["/celery/", "/docs/", "/LICENSE"], "BSD-3-Clause"),
+    "scrapy": ("https://github.com/scrapy/scrapy", "9dfd4c607ff6b97decd51ed70bfd21143d0105d3",
+               ["/scrapy/", "/docs/", "/LICENSE"], "BSD-3-Clause"),
+    "textual": ("https://github.com/Textualize/textual", "5e5b7ef58b8c5572c13a3ff9027d756623661495",
+                ["/src/", "/docs/", "/LICENSE"], "MIT"),
+    "sympy-docs": ("https://github.com/sympy/sympy", "b600f700f2530fb3b447b83c16bb8de32e8a8222",
+                   ["/doc/src/", "/LICENSE"], "BSD-3-Clause"),
+    "fastapi": ("https://github.com/fastapi/fastapi", "0f7b6fd38a70f53680cc4b78123873c41c6ae04a",
+                ["/docs/en/docs/", "/LICENSE"], "MIT"),
+    "sqlmodel": ("https://github.com/fastapi/sqlmodel", "e5a260f87a657310586d2c1bb2942ed7dcd614e6",
+                 ["/docs/", "/LICENSE"], "MIT"),
+    "typer-docs": ("https://github.com/fastapi/typer", "ee53314c1a832640a440b857f74d3f886ca521d5",
+                   ["/docs/", "/LICENSE"], "MIT"),
+    "pydantic-docs": ("https://github.com/pydantic/pydantic", "fe726a9923f361e52b389a91a506868b0bb21d33",
+                      ["/docs/", "/LICENSE"], "MIT"),
+    "pytorch-docs": ("https://github.com/pytorch/pytorch", "d0e972560c5915869c0439c7b3e444ce5481bdb0",
+                     ["/docs/source/", "/LICENSE"], "BSD-3-Clause"),
+    "bokeh": ("https://github.com/bokeh/bokeh", "fc8f889c210d8b82bff240fdfedfeaa66307066f",
+              ["/docs/bokeh/source/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "wagtail": ("https://github.com/wagtail/wagtail", "bf14d6cb3fecb54a67d0602a8942f2e044b3c71b",
+                ["/docs/", "/LICENSE"], "BSD-3-Clause"),
+    "scikit-image": ("https://github.com/scikit-image/scikit-image", "202c6e53699a2b75e7b1c777e69dbf94a15d0ae4",
+                     ["/doc/source/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "pip": ("https://github.com/pypa/pip", "0d0a297457c29ebde0dad0341ed66ca36ad7db67", ["/docs/", "/LICENSE.txt"], "MIT"),
+    "setuptools": ("https://github.com/pypa/setuptools", "049ae8e3083514378aedb352a2017fbc306bd126",
+                   ["/docs/", "/LICENSE"], "MIT"),
+    "poetry": ("https://github.com/python-poetry/poetry", "3cc663a738522c90dc2b50fcadc74e39ada4b73a",
+               ["/docs/", "/LICENSE"], "MIT"),
+    "mkdocs": ("https://github.com/mkdocs/mkdocs", "2862536793b3c67d9d83c33e0dd6d50a791928f8",
+               ["/docs/", "/LICENSE"], "BSD-2-Clause"),
+    "kivy": ("https://github.com/kivy/kivy", "9e44c893cf5df87a1fff51757120d5f27134ae81", ["/doc/sources/", "/LICENSE"], "MIT"),
+    "astropy": ("https://github.com/astropy/astropy", "7019113c700b8fcddc39b3b690989eab3a79634b",
+                ["/docs/", "/LICENSE.rst"], "BSD-3-Clause"),
+    "numba": ("https://github.com/numba/numba", "c9240b816e8185f42366c22ee98383459749052f",
+              ["/docs/source/", "/LICENSE"], "BSD-2-Clause"),
+    "spacy": ("https://github.com/explosion/spaCy", "a83cdd39f99fc405838029e3311890c24c5cd095",
+              ["/website/docs/", "/LICENSE"], "MIT"),
+    "readthedocs": ("https://github.com/readthedocs/readthedocs.org", "deea4446ecd66c50e801ecad3b57dff81053ba76",
+                    ["/docs/", "/LICENSE"], "MIT"),
+    "django-rest-framework": ("https://github.com/encode/django-rest-framework",
+                              "9b17ae65e4e596b099cff58cf7011ba861f97e2b", ["/docs/", "/LICENSE.md"], "BSD-3-Clause"),
+    "jupyterlab": ("https://github.com/jupyterlab/jupyterlab", "ecf4fc266115af1b7544328de5c92f0681591d6c",
+                   ["/docs/source/", "/LICENSE"], "BSD-3-Clause"),
+    "jupyterhub": ("https://github.com/jupyterhub/jupyterhub", "756568fa8108d3678060e24fcf09c3c6633bed96",
+                   ["/docs/source/", "/LICENSE"], "BSD-3-Clause"),
+    "conda": ("https://github.com/conda/conda", "157abc9d8ff0e535349602441c4c3d015d1fcdcf",
+              ["/docs/source/", "/LICENSE"], "BSD-3-Clause"),
+    "arcade": ("https://github.com/pythonarcade/arcade", "d3c96265813c80af171f5d3811d3a5958c8ddd87",
+               ["/doc/", "/license.rst"], "MIT"),
+    "pyglet": ("https://github.com/pyglet/pyglet", "6d50eba0ffe4a2661bb9ba6a0ea41ca5e0bf0c1f", ["/doc/", "/LICENSE"], "BSD-3-Clause"),
+    "polars": ("https://github.com/pola-rs/polars", "65322c27fe619450d9e6790fd2b0cb11df21ace7",
+               ["/docs/source/", "/LICENSE"], "MIT"),
+    "trio": ("https://github.com/python-trio/trio", "b6aea0f6e5bd4994b1ffb4eb0dc851189f9bdfbd",
+             ["/docs/source/", "/LICENSE", "/LICENSE.MIT"], "MIT (dual MIT / Apache-2.0; used under MIT)"),
+    "distributed": ("https://github.com/dask/distributed", "ddc75157d42b096767e981eaf5efedc6572263bc",
+                    ["/docs/source/", "/LICENSE.txt"], "BSD-3-Clause"),
+    "lightgbm": ("https://github.com/microsoft/LightGBM", "a9f6c232585b498010d93c04ea2e12ee86131a8b",
+                 ["/docs/", "/LICENSE"], "MIT"),
+    "tox": ("https://github.com/tox-dev/tox", "2bbfd59aa2a534e1aded815d5d79e546fa2a700f", ["/docs/", "/LICENSE"], "MIT"),
+    "cherrypy": ("https://github.com/cherrypy/cherrypy", "265dad8723b96823de02ee4208a7ca9c04dcf143",
+                 ["/docs/", "/LICENSE.md"], "BSD-3-Clause"),
+    "devguide": ("https://github.com/python/devguide", "3173bfe2f5ca49243abb375721860895dc917c06",
+                 ["/*.rst", "/*/", "/LICENSE", "!/_*/"], "CC0-1.0"),
+    "pytorch-tutorials": ("https://github.com/pytorch/tutorials", "5277794075fd393cf24f139ac978f96bc06b5aa3",
+                          ["/beginner_source/", "/intermediate_source/", "/advanced_source/", "/recipes_source/",
+                           "/LICENSE"], "BSD-3-Clause"),
 }
+# Git sources that are libraries: their code and docs join the per-library pools.
+GIT_LIBRARIES = ["numpy", "scipy", "pandas", "scikit-learn", "statsmodels", "matplotlib", "dask", "celery",
+                 "scrapy", "textual", "sympy-docs", "fastapi", "sqlmodel", "typer-docs", "pydantic-docs",
+                 "pytorch-docs", "bokeh", "wagtail", "scikit-image", "pip", "setuptools", "poetry", "mkdocs", "kivy",
+                 "astropy", "numba", "spacy", "readthedocs", "django-rest-framework", "jupyterlab", "jupyterhub",
+                 "conda", "arcade", "pyglet", "polars", "trio", "distributed", "lightgbm", "tox", "cherrypy"]
 PYPI_SOURCES = [
     # (name, version, licence, sdist url, sha256)
     ("flask", "3.1.3", "BSD-3-Clause", "https://files.pythonhosted.org/packages/26/00/35d85dcce6c57fdc871f3867d465d780f302a175ea360f62533f12b27e2b/flask-3.1.3.tar.gz",
@@ -120,28 +220,38 @@ PYPI_SOURCES = [
      "5f0355403e507fc23ceea85e9dbb4bc59335aabde41dd324e8b8cea180dd38de"),
 ]
 
-# Character budgets after cleaning and de-duplication (~37 MB in total).
+# Character budgets after cleaning and de-duplication (~85 MB in total, ~50/50 code/prose).
 TARGETS = {
     "code: standard library": 8_000_000,
-    "code: TheAlgorithms": 2_500_000,
-    "code: libraries": 8_000_000,
-    "prose: Python documentation": 6_500_000,
-    "prose: library documentation": 7_000_000,
-    "prose: PEPs": 5_000_000,
+    "code: standard library tests": 3_000_000,
+    "code: algorithms": 4_500_000,
+    "code: tutorials and examples": 4_000_000,
+    "code: libraries": 24_500_000,
+    "prose: Python documentation": 7_000_000,
+    "prose: library documentation": 26_000_000,   # more than is available: takes all of it
+    "prose: PEPs": 10_500_000,
 }
-PER_LIBRARY_CODE = 900_000      # cap per library, so e.g. SymPy can't crowd out the rest
-PER_LIBRARY_DOCS = 2_000_000
+PER_LIBRARY_CODE = 1_200_000    # cap per library, so e.g. SymPy can't crowd out the rest
+PER_LIBRARY_DOCS = 3_000_000
 VAL_FRACTION = 0.02
+# SHA-256 of the reference build. A different result means a source or the cleaning
+# code changed (or the build ran on a different Python version's regex/textwrap).
+EXPECTED_SHA256 = {
+    "train.txt": "c7f35b0413679540",   # first 16 hex digits
+    "val.txt": "6d4c77f0e765839a",
+}
 
 SKIP_CODE_DIRS = {"web_programming", "scripts", ".github", "docs", "file_transfer"}
 SKIP_STDLIB = {"test", "tests", "idlelib", "lib2to3", "site-packages", "dist-packages", "encodings",
                "pydoc_data", "ensurepip", "__pycache__", "tkinter", "turtledemo", "_pyrepl", "__phello__"}
 SKIP_LIB_PARTS = {"test", "tests", "testing", "testsuite", "docs", "doc", "examples", "example", "benchmarks",
                   "bench", "scripts", "tools", "ci", ".github", "build", "vendor", "_vendor", "vendored",
-                  "extern", "externals", "third_party", "typeshed", "locale", "migrations", "fixtures"}
+                  "extern", "externals", "third_party", "typeshed", "locale", "migrations", "fixtures",
+                  "galleries", "notebooks"}
 SKIP_DOC_NAMES = re.compile(r"(changelog|changes|history|news|authors|licen[cs]e|contributors|"
-                            r"code_of_conduct|security|copying|notice)", re.I)
-SKIP_DOC_PARTS = {"releases", "changelog", "_build", "locale", "_templates", "_static", "internals"}
+                            r"code_of_conduct|security|copying|notice|release|whats_?new|upcoming)", re.I)
+SKIP_DOC_PARTS = {"releases", "release", "release_notes", "release-notes", "whatsnew", "whats_new", "changelog",
+                  "changes", "news", "_build", "locale", "_templates", "_static", "internals"}
 LICENSE_WORDS = re.compile(r"copyright|licen[cs]e|all rights reserved|author|"
                            r"(contributed|written|modified|maintained) by|@\w+\.\w+", re.I)
 
@@ -207,7 +317,8 @@ def download_all(cache):
 def source_paths(cache):
     git = {n: os.path.join(cache, n) for n in GIT_SOURCES}
     libs = {n: os.path.join(cache, "pypi", f"{n}-{v}") for n, v, *_ in PYPI_SOURCES}
-    missing = [p for p in [*git.values(), *libs.values()] if not os.path.isdir(p)]
+    libs.update((n, git[n]) for n in GIT_LIBRARIES)
+    missing = sorted({p for p in [*git.values(), *libs.values()] if not os.path.isdir(p)})
     if missing:
         raise SystemExit(f"{len(missing)} sources missing from {cache} (e.g. {missing[0]}); "
                          f"run with --download")
@@ -462,16 +573,84 @@ def stdlib_code(lib):
     return docs
 
 
-def algos_code(root):
+STDLIB_TEST_SKIP = re.compile(r"^(bad|tokenizedata|encoded_modules|test_lib2to3|crashers|leakers|"
+                              r"test_peg_generator|test_clinic|test_tools|support|libregrtest)")
+
+
+def stdlib_tests(lib):
+    """Unit tests from CPython's Lib/test: idiomatic code exercising every module."""
     docs = []
-    for f in sorted(glob.glob(os.path.join(root, "**", "*.py"), recursive=True)):
+    for f in sorted(glob.glob(os.path.join(lib, "test", "**", "test_*.py"), recursive=True)):
+        parts = os.path.relpath(f, os.path.join(lib, "test")).split(os.sep)
+        if any(STDLIB_TEST_SKIP.match(p) for p in parts):
+            continue
+        t = read(f)
+        if t.isascii() and 1_500 < len(t) < 60_000 and "def test" in t and not generated(t):
+            docs.append(clean_code(t))
+    return docs
+
+
+def algos_code(root, subdir=None):
+    """Algorithm collections: small self-contained functions with docstrings and doctests."""
+    docs = []
+    base = os.path.join(root, subdir) if subdir else root
+    for f in sorted(glob.glob(os.path.join(base, "**", "*.py"), recursive=True)):
         rel = os.path.relpath(f, root).split(os.sep)
         if rel[0] in SKIP_CODE_DIRS or os.path.basename(f).startswith(("__", "test_")):
             continue
         t = read(f)
-        if t.isascii() and 400 < len(t) < 25_000 and '"""' in t:
+        if t.isascii() and 400 < len(t) < 25_000 and ('"""' in t or "def " in t):
             docs.append(clean_code(t))
     return docs
+
+
+def gallery_code(root, subdir):
+    """Sphinx-gallery examples: a script whose comment blocks explain each step."""
+    docs = []
+    for f in sorted(glob.glob(os.path.join(root, subdir, "**", "*.py"), recursive=True)):
+        if os.path.basename(f).startswith("_"):
+            continue
+        t = read(f)
+        if mostly_ascii(t) and 800 < len(t) < 40_000 and not generated(t):
+            docs.append(clean_code(t.encode("ascii", "ignore").decode()))
+    return docs
+
+
+def notebook_code(root, pattern):
+    """A Jupyter notebook as a Python script: Markdown cells become comment paragraphs
+    (with Markdown markup removed), code cells stay code. Outputs and shell/magic lines
+    are dropped."""
+    docs = []
+    for f in sorted(glob.glob(os.path.join(root, pattern), recursive=True)):
+        try:
+            nb = json.loads(read(f) or "{}")
+        except ValueError:
+            continue
+        parts = []
+        for cell in nb.get("cells", []):
+            src = "".join(cell.get("source", [])) if isinstance(cell.get("source"), list) else cell.get("source", "")
+            src = src.encode("ascii", "ignore").decode()
+            if cell.get("cell_type") == "markdown":
+                prose = clean_md(src)
+                if prose:
+                    parts.append("\n".join(("# " + l).rstrip() for l in prose.splitlines()))
+            elif cell.get("cell_type") == "code":
+                code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith(("%", "!", "?")))
+                if code.strip():
+                    parts.append(code.strip())
+        text = clean_code("\n\n".join(parts))
+        code_lines = sum(1 for l in text.splitlines() if l.strip() and not l.startswith("#"))
+        if 1_000 < len(text) < 60_000 and code_lines >= 10:
+            docs.append(text)
+    return docs
+
+
+def tutorial_code(git):
+    return (gallery_code(git["scikit-learn"], "examples") + gallery_code(git["matplotlib"], "galleries")
+            + notebook_code(git["statsmodels"], "examples/notebooks/*.ipynb")
+            + notebook_code(git["pytudes"], "ipynb/*.ipynb") + algos_code(git["pytudes"], "py")
+            + [d for sub in ("beginner_source", "intermediate_source", "advanced_source", "recipes_source")
+               for d in gallery_code(git["pytorch-tutorials"], sub)])
 
 
 def library_code(root):
@@ -509,6 +688,17 @@ def python_docs(doc_root):
     return docs
 
 
+def devguide_docs(root):
+    docs = []
+    for f in sorted(glob.glob(os.path.join(root, "**", "*.rst"), recursive=True)):
+        if os.path.relpath(f, root).startswith(("_", "include")):
+            continue
+        d = clean_prose(read(f), "rst")
+        if d.count("\n\n") >= 4:
+            docs.append(d)
+    return docs
+
+
 def pep_docs(pep_root):
     docs = []
     for f in sorted(glob.glob(os.path.join(pep_root, "pep-*.rst"))):
@@ -520,7 +710,7 @@ def pep_docs(pep_root):
 
 def library_docs(root):
     docs, files = [], []
-    for ext in ("rst", "txt", "md"):
+    for ext in ("rst", "txt", "md", "mdx"):
         files += glob.glob(os.path.join(root, "**", f"*.{ext}"), recursive=True)
     for f in sorted(files):
         parts = os.path.relpath(f, root).lower().split(os.sep)
@@ -530,7 +720,7 @@ def library_docs(root):
             continue
         if SKIP_DOC_NAMES.search(parts[-1]) or parts[-1].startswith(("requirements", "robots")):
             continue
-        d = clean_prose(read(f), "md" if f.endswith(".md") else "rst")
+        d = clean_prose(read(f), "md" if f.endswith((".md", ".mdx")) else "rst")
         if d.count("\n\n") >= 3:
             docs.append(d)
     return docs
@@ -561,9 +751,10 @@ def per_library(libs, collect, cap):
 # ---------------------------------------------------------------- notices
 def find_license(root):
     hits = []
-    for pat in ("LICENSE*", "LICENCE*", "COPYING*", "*/LICENSE*", "*/LICENCE*", "*/COPYING*"):
+    for pat in ("LICENSE*", "LICENCE*", "COPYING*", "license*", "*/LICENSE*", "*/LICENCE*", "*/COPYING*"):
         hits += [f for f in glob.glob(os.path.join(root, pat)) if os.path.isfile(f)]
-    return sorted(hits, key=len)[0] if hits else None
+    mit = [f for f in hits if f.endswith(".MIT")]  # dual-licensed (e.g. trio): we use it under MIT
+    return mit[0] if mit else (sorted(hits, key=len)[0] if hits else None)
 
 
 def write_notices(cache, path):
@@ -571,7 +762,7 @@ def write_notices(cache, path):
     parts = ["# Third-party notices", "",
              "The training data is built by `prepare_data.py` from the sources below. The data",
              "itself is not stored in this repository; the trained model weights are derived from it.",
-             "Earlier versions (v1, v2) used subsets of the same sources.", ""]
+             "Earlier versions (v1-v3) used subsets of the same sources.", ""]
 
     def section(title, licence, root, link):
         parts.extend([f"## {title}", "", f"{link} (licence: {licence})", ""])
@@ -596,13 +787,15 @@ def build(cache, out_dir):
     git, libs = source_paths(cache)
     log("collecting and cleaning sources...")
     # prose first, so documentation paragraphs win the paragraph de-duplication over PEPs
-    pydocs = python_docs(os.path.join(git["cpython"], "Doc"))
+    pydocs = python_docs(os.path.join(git["cpython"], "Doc")) + devguide_docs(git["devguide"])
     libdocs, docs_sizes = per_library(libs, library_docs, PER_LIBRARY_DOCS)
     peps = pep_docs(os.path.join(git["peps"], "peps"))
     libcode, code_sizes = per_library(libs, library_code, PER_LIBRARY_CODE)
     pools = {
         "code: standard library": stdlib_code(os.path.join(git["cpython"], "Lib")),
-        "code: TheAlgorithms": algos_code(git["algos"]),
+        "code: standard library tests": stdlib_tests(os.path.join(git["cpython"], "Lib")),
+        "code: algorithms": algos_code(git["algos"]) + algos_code(git["keon-algorithms"], "algorithms"),
+        "code: tutorials and examples": tutorial_code(git),
         "code: libraries": libcode,
         "prose: Python documentation": pydocs,
         "prose: library documentation": libdocs,
@@ -629,6 +822,10 @@ def build(cache, out_dir):
     log(f"train: {len(train)} docs, {sum(map(len, train)):,} chars | val: {len(val)} docs, "
         f"{sum(map(len, val)):,} chars | code {code / total:.0%}, prose {1 - code / total:.0%}")
     log("sha256: " + ", ".join(f"{f} {h[:16]}" for f, h in digests.items()))
+    same = all(digests[f].startswith(EXPECTED_SHA256[f]) for f in digests)
+    log("sha256 check: " + ("matches the reference build" if same else
+                            "DIFFERS from the reference build (" + ", ".join(
+                                f"{f} {v}" for f, v in EXPECTED_SHA256.items()) + ")"))
     manifest = {"sources": {"git": {n: s[1] for n, s in GIT_SOURCES.items()},
                             "pypi": {n: v for n, v, *_ in PYPI_SOURCES}},
                 "sections": {n: {"docs": d, "chars": s} for n, d, s in report},
