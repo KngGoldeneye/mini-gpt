@@ -82,6 +82,26 @@ function rmsNorm(x, g, eps, out) {
   return out;
 }
 const silu = (x) => x / (1 + Math.exp(-x));
+// v1 helpers: LayerNorm with bias, and exact GELU (as nn.GELU()) via an erf approximation
+function layerNorm(x, g, b, out) {
+  const n = x.length;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += x[i];
+  mean /= n;
+  let v = 0;
+  for (let i = 0; i < n; i++) v += (x[i] - mean) ** 2;
+  const inv = 1 / Math.sqrt(v / n + 1e-5);
+  for (let i = 0; i < n; i++) out[i] = (x[i] - mean) * inv * g[i] + b[i];
+  return out;
+}
+function erf(x) {
+  // Abramowitz & Stegun 7.1.26, max error 1.5e-7
+  const s = Math.sign(x); x = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return s * y;
+}
+const gelu = (x) => 0.5 * x * (1 + erf(x / Math.SQRT2));
 
 export function softmax(logits, temperature = 1) {
   let max = -Infinity;
@@ -95,8 +115,30 @@ export function softmax(logits, temperature = 1) {
 }
 
 // ---------------------------------------------------------------- weights
+// float16 -> float32 lookup, for the v1 export (format 1: every tensor float16,
+// offsets counted in elements rather than bytes)
+const HALF = (() => {
+  const t = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) {
+    const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
+    t[h] = e === 0 ? s * 2 ** -14 * (f / 1024)
+         : e === 31 ? (f ? NaN : s * Infinity)
+         : s * 2 ** (e - 15) * (1 + f / 1024);
+  }
+  return t;
+})();
+
 function loadWeights(meta, buffer) {
   const w = {};
+  if (meta.dtype === "float16") {                   // v1 (format 1)
+    const half = new Uint16Array(buffer);
+    for (const [name, { offset, size }] of Object.entries(meta.tensors)) {
+      const a = new Float32Array(size);
+      for (let i = 0; i < size; i++) a[i] = HALF[half[offset + i]];
+      w[name] = a;
+    }
+    return w;
+  }
   for (const [name, t] of Object.entries(meta.tensors)) {
     if (name.endsWith(".scale")) continue;
     const size = t.shape.reduce((a, b) => a * b, 1);
@@ -152,9 +194,14 @@ export class GPT {
     this.binBytes = buffer.byteLength;
     this.tokenizer = new Tokenizer(meta.tokenizer);
     this.w = loadWeights(meta, buffer);
+    // "v1": learned position embeddings, LayerNorm, GELU MLP, biases (the first in-browser model).
+    // "v2" (v2, v3, v3 Plus, ...): RoPE, RMSNorm, SwiGLU, no biases.
+    this.arch = this.cfg.arch || "v1";
     const hd = this.cfg.n_embd / this.cfg.n_head;
-    // RoPE frequencies, computed in float32 like torch
-    this.invFreq = Float32Array.from({ length: hd / 2 }, (_, i) => 1 / Math.fround(this.cfg.rope_base ** Math.fround((2 * i) / hd)));
+    if (this.arch !== "v1") {
+      // RoPE frequencies, computed in float32 like torch
+      this.invFreq = Float32Array.from({ length: hd / 2 }, (_, i) => 1 / Math.fround(this.cfg.rope_base ** Math.fround((2 * i) / hd)));
+    }
     this.reset();
   }
   numParams() {
@@ -172,6 +219,12 @@ export class GPT {
   windowStart() {  // absolute position of the oldest token still in view
     return Math.max(0, this.pos - this.cfg.block_size);
   }
+  // Can generation continue past block_size by dropping the oldest keys/values?
+  // Only with RoPE (relative positions). v1 learned an embedding per absolute
+  // position, so it has to stop when its window is full.
+  get canSlide() {
+    return this.arch !== "v1";
+  }
 
   rope(vec, offset, hd, pos) {
     const h = hd / 2;
@@ -187,6 +240,7 @@ export class GPT {
   // Feed ONE token at the next position. Returns the logits for the token after it,
   // plus attention weights per layer/head over the tokens in view (oldest first).
   step(tokenId) {
+    if (this.arch === "v1") return this.stepV1(tokenId);
     const { n_layer, n_head, n_embd: C, block_size: W, vocab_size, mlp_hidden: Hm, norm_eps } = this.cfg;
     const w = this.w, P = this.pos, hd = C / n_head;
     const slot = P % W, start = Math.max(0, P + 1 - W), n = P + 1 - start;
@@ -245,6 +299,56 @@ export class GPT {
     const logits = matvec(te, h, vocab_size, C, new Float32Array(vocab_size));
     this.pos++;
     return { logits, attention, start };
+  }
+
+  // v1 forward pass: token + learned position embedding, then per layer
+  // LayerNorm -> attention (with biases) -> residual, LayerNorm -> GELU MLP -> residual.
+  stepV1(tokenId) {
+    const { n_layer, n_head, n_embd: C, block_size: W, vocab_size } = this.cfg;
+    const w = this.w, T = this.pos, hd = C / n_head;
+    if (T >= W) throw new Error(`context full: v1 can see at most ${W} tokens`);
+    const x = new Float32Array(C), h = new Float32Array(C);
+    const qkv = new Float32Array(3 * C), y = new Float32Array(C), tmp = new Float32Array(C);
+    const mlp = new Float32Array(4 * C);
+    const te = w["tok_emb.weight"], pe = w["pos_emb.weight"];
+    for (let i = 0; i < C; i++) x[i] = te[tokenId * C + i] + pe[T * C + i];
+    const addBias = (v, b) => { for (let i = 0; i < v.length; i++) v[i] += b[i]; return v; };
+    const attention = [];
+    for (let l = 0; l < n_layer; l++) {
+      const p = `blocks.${l}.`;
+      layerNorm(x, w[p + "ln1.weight"], w[p + "ln1.bias"], h);
+      addBias(matvec(w[p + "attn.qkv.weight"], h, 3 * C, C, qkv), w[p + "attn.qkv.bias"]);
+      this.K[l].set(qkv.subarray(C, 2 * C), T * C);
+      this.V[l].set(qkv.subarray(2 * C, 3 * C), T * C);
+      const heads = [];
+      for (let hh = 0; hh < n_head; hh++) {
+        const o = hh * hd, scores = new Float32Array(T + 1);
+        for (let t = 0; t <= T; t++) {
+          let s = 0;
+          for (let d = 0; d < hd; d++) s += qkv[o + d] * this.K[l][t * C + o + d];
+          scores[t] = s / Math.sqrt(hd);
+        }
+        const a = softmax(scores);
+        heads.push(a);
+        for (let d = 0; d < hd; d++) {
+          let s = 0;
+          for (let t = 0; t <= T; t++) s += a[t] * this.V[l][t * C + o + d];
+          y[o + d] = s;
+        }
+      }
+      attention.push(heads);
+      addBias(matvec(w[p + "attn.proj.weight"], y, C, C, tmp), w[p + "attn.proj.bias"]);
+      for (let i = 0; i < C; i++) x[i] += tmp[i];
+      layerNorm(x, w[p + "ln2.weight"], w[p + "ln2.bias"], h);
+      addBias(matvec(w[p + "mlp.net.0.weight"], h, 4 * C, C, mlp), w[p + "mlp.net.0.bias"]);
+      for (let i = 0; i < 4 * C; i++) mlp[i] = gelu(mlp[i]);
+      addBias(matvec(w[p + "mlp.net.2.weight"], mlp, C, 4 * C, tmp), w[p + "mlp.net.2.bias"]);
+      for (let i = 0; i < C; i++) x[i] += tmp[i];
+    }
+    layerNorm(x, w["ln_f.weight"], w["ln_f.bias"], h);
+    const logits = matvec(te, h, vocab_size, C, new Float32Array(vocab_size));
+    this.pos++;
+    return { logits, attention, start: 0 };
   }
 }
 

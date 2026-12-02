@@ -337,6 +337,10 @@ async function prime() {
   const text = modelInput();
   const ids = tok.encode(text);
   if (!ids.length) { status("Type a prompt first."); return false; }
+  if (!model.canSlide && ids.length >= model.cfg.block_size) {
+    status(`That prompt is ${ids.length} tokens, but ${current.name} can only see ${model.cfg.block_size}. Shorten it.`);
+    return false;
+  }
   model.reset();
   Object.assign(S, { ids: [], records: [], checkFrom: 0, goneUpTo: 0, promptLen: ids.length,
                      pending: null, primedFor: text, selected: -1 });
@@ -363,6 +367,10 @@ async function animateStages() {
 }
 
 async function generateOne(cfg) {
+  if (!model.canSlide && model.pos >= model.cfg.block_size) {
+    status(`${current.name}'s ${model.cfg.block_size}-token window is full. It learned one position embedding per slot, so unlike the RoPE models it can't slide, and it stops here.`);
+    return false;
+  }
   await animateStages();
   const j = S.ids.length;
   const rec = recordFor(j, S.pending, null, false, cfg);
@@ -502,12 +510,14 @@ function applyModel(entry, m) {
 
   document.title = `mini-gpt ${entry.name}, opened up`;
   els.lede.textContent = entry.tagline;
-  els.stats.textContent = `${(n / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${fmtInt(tok.vocab.length)}-token vocabulary and a ${c.block_size}-token context window that slides for longer text. ${qa ? "Fine-tuned" : "Trained"} for ${fmtInt(meta.step)} steps; validation perplexity ${ppl.toFixed(1)}.`;
+  els.stats.textContent = `${(n / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${fmtInt(tok.vocab.length)}-token vocabulary and a ${c.block_size}-token context window${model.canSlide ? " that slides for longer text" : ""}. ${qa ? "Fine-tuned" : "Trained"} for ${fmtInt(meta.step)} steps; validation perplexity ${ppl.toFixed(1)}.`;
 
   els.card.name.textContent = entry.label;
-  els.card.kind.textContent = qa ? "Q&A assistant" : entry.id === "v2" ? "legacy base model" : "base model";
+  els.card.kind.textContent = qa ? "Q&A assistant" : entry.kindLabel || "base model";
   els.card.kind.className = "kind" + (qa ? " qa" : "");
-  els.card.arch.textContent = `${c.n_layer} layers × ${c.n_head} heads, width ${c.n_embd}, SwiGLU ${fmtInt(c.mlp_hidden)}, ${c.block_size}-token context (RoPE, RMSNorm)`;
+  els.card.arch.textContent = model.arch === "v1"
+    ? `${c.n_layer} layers × ${c.n_head} heads, width ${c.n_embd}, GELU MLP ${fmtInt(4 * c.n_embd)}, ${c.block_size}-token context (learned positions, LayerNorm)`
+    : `${c.n_layer} layers × ${c.n_head} heads, width ${c.n_embd}, SwiGLU ${fmtInt(c.mlp_hidden)}, ${c.block_size}-token context (RoPE, RMSNorm)`;
   els.card.params.textContent = `${(n / 1e6).toFixed(2)}M (${fmtInt(n)})`;
   els.card.vocab.textContent = `${fmtInt(tok.vocab.length)} BPE tokens: ${meta.tokenizer.base_chars.length} characters + ${fmtInt(merges)} merges` +
     (specials.length ? ` + ${specials.join(", ")}` : "");
@@ -588,20 +598,29 @@ async function switchTo(id) {
 // Which models are on the server? (v3 Pro is "coming soon" until web/model_v3_pro.json exists.)
 async function probe() {
   await Promise.all(MODELS.map(async (e) => {
+    if (e.status === "dev") { available.set(e.id, false); return; }
     try {
       const r = await fetch(`web/${e.prefix}.json`, { method: "HEAD", cache: "no-cache" });
       available.set(e.id, r.ok);
     } catch { available.set(e.id, e.id === DEFAULT_MODEL); }
   }));
   els.modelSelect.textContent = "";
-  for (const e of MODELS) {
-    const o = document.createElement("option");
-    o.value = e.id;
-    o.disabled = !available.get(e.id);
-    o.textContent = e.label + (o.disabled ? " (coming soon)" : "");
-    els.modelSelect.append(o);
+  const groups = [["Models", MODELS.filter((e) => e.status !== "dev")],
+                  ["In development", MODELS.filter((e) => e.status === "dev")]];
+  for (const [title, list] of groups) {
+    if (!list.length) continue;
+    const g = document.createElement("optgroup");
+    g.label = title;
+    for (const e of list) {
+      const o = document.createElement("option");
+      o.value = e.id;
+      o.disabled = !available.get(e.id);
+      o.textContent = e.label + (e.status === "dev" ? " (in development)" : o.disabled ? " (coming soon)" : "");
+      g.append(o);
+    }
+    els.modelSelect.append(g);
   }
-  const soon = MODELS.filter((e) => !available.get(e.id));
+  const soon = MODELS.filter((e) => !available.get(e.id) && e.status !== "dev");
   els.badge.hidden = !soon.length;
   els.badge.textContent = soon.map((e) => `${e.name}: coming soon`).join(" · ");
   els.badge.title = soon.length ? "Not uploaded yet. Train and export it with the steps in colab_setup.md." : "";

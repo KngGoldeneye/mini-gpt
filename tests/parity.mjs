@@ -55,6 +55,7 @@ function generate(prompt, n, opts, seed = 1) {
   const prefill = performance.now() - tp;
   const rand = rng(seed), tg = performance.now();
   const W = m.cfg.block_size;
+  if (!m.canSlide) n = Math.min(n, W - ids.length);   // v1: stops when its window is full
   for (let i = 0; i < n; i++) {
     const s = sample(out.logits, ids.slice(-W), { ...opts, rand });
     ids.push(s.id);
@@ -63,10 +64,14 @@ function generate(prompt, n, opts, seed = 1) {
   return { ids, prefill, msPerToken: (performance.now() - tg) / n };
 }
 
-// 2. sliding window: generate well past the 512-token context
-const long = generate("def f(x):\n    return x\n", 800, { temperature: 0.8, topK: 40, topP: 0.95, repetitionPenalty: 1.1 });
-console.log(`sliding window: ${long.ids.length} tokens total, model position ${m.pos}, window now starts at ${m.windowStart()}, ` +
-            `${long.msPerToken.toFixed(1)} ms/token, all ids valid: ${long.ids.every((i) => i >= 0 && i < m.cfg.vocab_size)}`);
+// 2. sliding window: generate well past the context window (RoPE models only)
+if (m.canSlide) {
+  const long = generate("def f(x):\n    return x\n", 800, { temperature: 0.8, topK: 40, topP: 0.95, repetitionPenalty: 1.1 });
+  console.log(`sliding window: ${long.ids.length} tokens total, model position ${m.pos}, window now starts at ${m.windowStart()}, ` +
+              `${long.msPerToken.toFixed(1)} ms/token, all ids valid: ${long.ids.every((i) => i >= 0 && i < m.cfg.vocab_size)}`);
+} else {
+  console.log(`sliding window: skipped (${m.arch} uses learned absolute positions, so it stops at ${m.cfg.block_size} tokens)`);
+}
 
 // 3. preset prompts benchmark (Q&A prompts, wrapped in the template, for a fine-tuned model)
 const qa = meta.prompt_format;
