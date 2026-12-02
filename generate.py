@@ -13,6 +13,12 @@ Q&A (a checkpoint fine-tuned by `train.py --finetune`):
   python generate.py --out_dir checkpoints_pro --format raw "### Question:\\nWhat is a tuple?\\n\\n### Answer:\\n"
   python generate.py --out_dir checkpoints_pro "Write a Python function to merge two sorted lists." --stop "### Question:"
 
+Chat (a model trained on <|user|> / <|assistant|> data, e.g. a miniGPT Studio dataset):
+  python generate.py --out_dir runs/my_chat_run                  # interactive multi-turn chat
+  python generate.py --out_dir runs/my_chat_run "How do rainbows form?"
+The prompt is sent as "<|user|>\n<message>\n<|assistant|>\n" and the reply stops at the
+next marker. --format chat is the default when the tokenizer has <|user|>.
+
 With --format qa (the default when the tokenizer has <|endoftext|>), the prompt is
 wrapped as "### Question:\\n<prompt>\\n\\n### Answer:\\n", only the answer is printed,
 and generation stops at <|endoftext|> or at "### Question:". --stop adds more stop
@@ -31,6 +37,7 @@ import argparse, os, sys
 import torch
 import runtime
 from bpe import BPETokenizer, EOS
+from custom_data import USER, ASSISTANT
 from model import GPT, GPTConfig
 
 DOC_SEP = "\n\n\n"   # documents are separated by two blank lines in the pre-training corpus
@@ -84,6 +91,50 @@ def complete(model, tok, prompt, max_tokens=250, temperature=0.7, top_k=40, top_
     return answer.strip() if qa else tok.decode(ids) + answer
 
 
+def chat_reply(model, tok, history, message, max_tokens=300, temperature=0.7, top_k=40, top_p=0.95,
+               repetition_penalty=1.1, stops=(), **_):
+    """One chat turn. history: the conversation so far as text. Returns (reply, new history)."""
+    message = message.strip().replace("<|", "< |")
+    prompt = history + f"{USER}\n{message}\n{ASSISTANT}\n"
+    ids = tok.encode(prompt)
+    n_in = len(ids)
+    stops = [USER, ASSISTANT] + list(stops)
+
+    def should_stop(idx):
+        return cut_at_stops(tok.decode(idx[0, n_in:].tolist()), stops)[1]
+
+    out = model.generate(torch.tensor([ids]), max_tokens, temperature=temperature, top_k=top_k,
+                         top_p=top_p, repetition_penalty=repetition_penalty, eos_id=tok.eos_id,
+                         should_stop=should_stop)
+    new = out[0, n_in:].tolist()
+    if tok.eos_id is not None and tok.eos_id in new:
+        new = new[:new.index(tok.eos_id)]
+    reply = cut_at_stops(tok.decode(new), stops)[0].strip()
+    return reply, prompt + reply + "\n"
+
+
+def chat(model, tok, s, first=None):
+    if USER not in tok.specials:
+        print("note: this tokenizer has no <|user|> token; chat format may not work well", file=sys.stderr)
+    if first:
+        print(chat_reply(model, tok, "", first, **s)[0])
+        return
+    print("Chat. Type a message; /new starts a new conversation, /quit exits.")
+    history = ""
+    while True:
+        try:
+            line = input("\nyou> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print(); break
+        if line == "/quit":
+            break
+        if line == "/new":
+            history = ""; print("(new conversation)"); continue
+        if line:
+            reply, history = chat_reply(model, tok, history, line, **s)
+            print(f"bot> {reply}")
+
+
 def interactive(model, tok, s):
     print("Mini-GPT interactive. Type a prompt (\\n = newline). /settings for options, /quit to exit.")
     if s.get("qa"):
@@ -135,9 +186,11 @@ if __name__ == "__main__":
     ap.add_argument("--no_stop", action="store_true", help="don't stop at end of document (two blank lines)")
     ap.add_argument("--stop", action="append", default=[], metavar="TEXT",
                     help='stop when the output contains TEXT, e.g. --stop "### Question:" (repeatable; \\n allowed)')
-    ap.add_argument("--format", choices=["auto", "qa", "raw"], default="auto",
-                    help="qa: wrap the prompt as a question; raw: continue it as is; "
-                         "auto (default): qa if the tokenizer has <|endoftext|> (a fine-tuned model)")
+    ap.add_argument("--format", choices=["auto", "chat", "qa", "raw"], default="auto",
+                    help="chat: <|user|>/<|assistant|> turns; qa: wrap the prompt as a question; raw: continue "
+                         "it as is; auto (default): chat if the tokenizer has <|user|>, else qa if it has "
+                         "<|endoftext|> (a fine-tuned model), else raw")
+    ap.add_argument("--chat", action="store_true", help="same as --format chat")
     ap.add_argument("--out_dir", default=None, help="folder with model.pt + tokenizer.json (default: checkpoints)")
     ap.add_argument("--ckpt", default=None, help="a specific checkpoint, e.g. final.pt (default: <out_dir>/model.pt)")
     a = ap.parse_args()
@@ -145,14 +198,25 @@ if __name__ == "__main__":
     if a.seed is not None:
         torch.manual_seed(a.seed)
     model, tok, ck = load(a.ckpt, out_dir=a.out_dir)
-    qa = a.format == "qa" or (a.format == "auto" and tok.eos_id is not None)
+    fmt = "chat" if a.chat else a.format
+    if fmt == "auto":
+        fmt = "chat" if USER in tok.specials else "qa" if tok.eos_id is not None else "raw"
+    qa = fmt == "qa"
     print(f"[loaded {model.num_params() / 1e6:.2f}M-param model from step {ck['step']}, "
-          f"val loss {ck['val_loss']:.3f}; {'Q&A' if qa else 'raw completion'} format"
+          f"val loss {ck['val_loss']:.3f}; {dict(chat='chat', qa='Q&A', raw='raw completion')[fmt]} format"
           f"{'; stops at ' + EOS if tok.eos_id is not None else ''}]", file=sys.stderr)
     settings = dict(max_tokens=a.max_tokens, temperature=a.temperature, top_k=a.top_k, top_p=a.top_p,
                     repetition_penalty=a.repetition_penalty, stop_at_doc_end=not a.no_stop,
                     stops=[s.replace("\\n", "\n") for s in a.stop], qa=qa)
-    if a.interactive or a.prompt is None:
+    if fmt == "chat":
+        if a.interactive or a.prompt is None:
+            chat(model, tok, settings)
+        else:
+            for k in range(a.samples):
+                if a.samples > 1:
+                    print(f"===== sample {k + 1} =====")
+                chat(model, tok, settings, a.prompt.replace("\\n", "\n"))
+    elif a.interactive or a.prompt is None:
         interactive(model, tok, settings)
     else:
         for k in range(a.samples):

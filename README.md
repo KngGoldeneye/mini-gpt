@@ -39,6 +39,7 @@ model. Type a prompt and watch it write one token at a time, then click any toke
 | `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
 | `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`, `--finetune` (SFT from a checkpoint); float16 mixed precision on CUDA, bfloat16 on TPU |
+| `custom_data.py` | Loads custom `--data_dir` folders (e.g. [miniGPT Studio](https://github.com/KngGoldeneye/mini-trainer) exports): UTF-8 reading, val hold-out, `manifest.json` checks, tokenizer reuse |
 | `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty, Q&A format and `--stop` strings |
 | `export_web.py` | Quantises the checkpoint to int8 (`web/<prefix>.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
@@ -121,6 +122,35 @@ at full context. `generate.py` switches to Q&A format when the tokenizer has
 `<|endoftext|>` or `### Question:` (`--format raw` and `--stop TEXT` override). The
 web page does the same, with a toggle for raw prompts. Colab steps:
 [`colab_setup.md`, section 7](colab_setup.md#7-v3-pro-fine-tune-v3-plus-into-a-python-qa-assistant).
+
+## Custom datasets (miniGPT Studio)
+
+Any folder with a `train.txt` works as `--data_dir`, including the dataset bundles
+that [miniGPT Studio](https://github.com/KngGoldeneye/mini-trainer) (mini-trainer)
+builds and zips for Colab:
+
+```
+python train.py --data_dir path/to/my_dataset --out_dir runs/my_run
+python generate.py --out_dir runs/my_run
+```
+
+- `train.txt` is required and `val.txt` is recommended. Without `val.txt`, the last
+  5% of the documents in `train.txt` are held out. Documents are separated by two
+  blank lines. Files are read as UTF-8, and a BOM or Windows line endings are fine.
+- **Tokenizer reuse.** `--tokenizer path/to/tokenizer.json` (or a folder that holds
+  one) reuses that tokenizer instead of training a new one. So does a `tokenizer.json`
+  placed in the dataset folder. `--new_tokenizer` trains a new one anyway.
+- **Chat markers.** `<|user|>`, `<|assistant|>` and `<|endoftext|>` in the text each
+  become a single token. They are added to a new or reused tokenizer, and to a
+  `--finetune` base model, whose new embedding rows start at the mean embedding.
+  A conversation looks like `<|user|>\nquestion\n<|assistant|>\nanswer\n<|endoftext|>`.
+  `generate.py` uses chat format when the tokenizer has `<|user|>`, and so does the
+  exported web model.
+- `manifest.json`, if present, is summarised and its SHA-256 sums are checked.
+- `--grad_accum N` accumulates N micro-batches per step. Creating `<out_dir>/.stop`
+  pauses cleanly, the way Studio's Pause button does: it saves `last.pt` and
+  `final.pt`, and `--resume` continues from there.
+- Too-small datasets fail with a clear message instead of a crash.
 
 ## Paths, devices and Google Colab
 

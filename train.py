@@ -15,6 +15,15 @@ the <|endoftext|> token (one new embedding row, initialised to the mean embeddin
 the checkpoint's architecture, and starts from step 0 with a fresh optimizer. Its defaults
 are gentler: --lr 1e-4 --min_lr 1e-5 --iters 1500 --warmup 100 --dropout 0.1, full context.
 
+Custom dataset folders (e.g. exported by miniGPT Studio / mini-trainer) work as --data_dir:
+  python train.py --data_dir path/to/my_dataset --out_dir runs/my_run
+They need train.txt (val.txt is recommended; without it 5% of train.txt is held out).
+Files are read as UTF-8. A tokenizer is reused instead of trained when --tokenizer names
+one, or when the folder holds a tokenizer.json (--new_tokenizer trains one anyway). Chat
+markers in the text (<|user|>, <|assistant|>, <|endoftext|>) become single tokens.
+--grad_accum N accumulates N micro-batches per step; creating <out_dir>/.stop pauses
+cleanly (saves last.pt and final.pt; continue with --resume). See custom_data.py.
+
 Paths and device come from runtime.py: --data_dir / MINI_GPT_DATA_DIR,
 --out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > tpu > mps > cpu).
 Mixed precision: float16 + gradient scaling on CUDA; bfloat16 on TPU, through
@@ -29,8 +38,9 @@ disconnect loses at most --save_every steps:
   losses.csv      train/val loss and validation perplexity
 Files are saved atomically (temp file + rename), so a cut-off write can't corrupt them.
 """
-import argparse, contextlib, math, os, time
+import argparse, contextlib, math, os, sys, time
 import torch
+import custom_data
 import runtime
 from bpe import BPETokenizer, EOS
 from model import GPT, GPTConfig, checkpoint_dict
@@ -44,6 +54,7 @@ p.add_argument("--amp", choices=["auto", "on", "off"], default="auto",
 # defaults marked "pre/ft" differ between pre-training and --finetune (see FT_DEFAULTS)
 p.add_argument("--iters", type=int, default=None, help="pre/ft: 1600 / 1500")
 p.add_argument("--batch_size", type=int, default=16)
+p.add_argument("--grad_accum", type=int, default=1, help="micro-batches accumulated per optimizer step")
 p.add_argument("--block_size", type=int, default=512, help="context length (--finetune keeps the checkpoint's)")
 p.add_argument("--lr", type=float, default=None, help="pre/ft: 1e-3 / 1e-4")
 p.add_argument("--min_lr", type=float, default=None, help="pre/ft: 1e-4 / 1e-5")
@@ -58,7 +69,11 @@ p.add_argument("--short_frac", type=float, default=None,
 p.add_argument("--finetune", default=None, metavar="CKPT",
                help="supervised fine-tuning: start from this checkpoint (a model.pt, or the folder holding it)")
 p.add_argument("--tokenizer", default=None,
-               help="with --finetune: the base tokenizer.json (default: the one next to the checkpoint)")
+               help="reuse this tokenizer.json (or a folder holding one) instead of training a new one; "
+                    "default: <data_dir>/tokenizer.json if present. With --finetune: the base model's "
+                    "tokenizer (default: the one next to the checkpoint)")
+p.add_argument("--new_tokenizer", action="store_true",
+               help="train a new tokenizer even if <data_dir>/tokenizer.json exists")
 p.add_argument("--n_layer", type=int, default=8)
 p.add_argument("--n_head", type=int, default=8)
 p.add_argument("--n_embd", type=int, default=384)
@@ -80,6 +95,7 @@ for k, v in (FT_DEFAULTS if args.finetune else PRE_DEFAULTS).items():
     if getattr(args, k) is None:
         setattr(args, k, v)
 save_every = args.save_every or args.eval_every
+args.grad_accum = max(1, args.grad_accum)
 
 # ---------- environment ----------
 DATA, OUT = runtime.data_dir(args.data_dir), runtime.out_dir(args.out_dir)
@@ -106,6 +122,8 @@ path = lambda name: os.path.join(OUT, name)
 precision = f" + {'bfloat16' if amp_dtype == torch.bfloat16 else 'float16'} mixed precision" if use_amp else ""
 print(f"device: {runtime.describe(dev)}{precision}")
 print(f"data: {DATA}\noutput: {OUT}")
+custom_data.describe(DATA)
+custom_data.clear_stop(OUT)
 
 # ---------- base checkpoint for --finetune ----------
 base_ck = None
@@ -121,33 +139,55 @@ if args.finetune:
     print(f"fine-tuning from {ft_ckpt} (step {base_ck['step']}, val loss {base_ck['val_loss']:.3f})")
 
 # ---------- tokenizer + data ----------
-train_text = open(os.path.join(DATA, "train.txt")).read()
-val_text = open(os.path.join(DATA, "val.txt")).read()
+train_text, val_text = custom_data.load_splits(DATA)
+markers = custom_data.markers_in(train_text, val_text)   # <|user|>, <|assistant|>, <|endoftext|>
+reuse_tok = None if args.finetune or args.new_tokenizer else custom_data.find_tokenizer(DATA, args.tokenizer)
+
+
+def add_specials(tok, wanted):
+    """Add missing special tokens; returns the ones added."""
+    new = [m for k, m in enumerate(wanted) if m not in tok.specials and m not in wanted[:k]]
+    for m in new:
+        tok.add_special(m)
+    return new
+
+
 if (args.reuse_tokenizer or args.resume) and os.path.exists(path("tokenizer.json")):
     tok = BPETokenizer.load(path("tokenizer.json"))
+    missing = [m for m in markers if m not in tok.specials]
+    if missing:
+        print(f"warning: the data uses {', '.join(missing)} but {path('tokenizer.json')} doesn't have "
+              f"them as tokens; they will be split into characters")
 elif args.finetune:
     tok = BPETokenizer.load(ft_tok)                # the base model's merges, unchanged
-    tok.add_special(EOS)                           # + <|endoftext|> to end each answer
+    added = add_specials(tok, [EOS] + markers)     # + <|endoftext|> to end each answer (+ chat markers)
     tok.save(path("tokenizer.json"))
-    print(f"tokenizer: {len(tok.merges)} merges from {ft_tok} + {EOS} (id {tok.eos_id})")
+    print(f"tokenizer: {len(tok.merges)} merges from {ft_tok}" + "".join(f" + {m}" for m in added))
+elif reuse_tok:
+    tok = BPETokenizer.load(reuse_tok)
+    had = list(tok.specials)
+    added = add_specials(tok, markers)
+    tok.save(path("tokenizer.json"))
+    print(f"tokenizer: reusing {reuse_tok} ({len(tok.merges)} merges{', specials ' + ' '.join(had) if had else ''})"
+          f"{' + added ' + ' '.join(added) if added else ''}")
 else:
     t0 = time.time()
-    tok = BPETokenizer.train(train_text, args.merges, verbose=False)   # train split only
+    tok = BPETokenizer.train(train_text, args.merges, verbose=False, specials=markers)   # train split only
     tok.save(path("tokenizer.json"))
-    print(f"tokenizer: {args.merges} merges in {time.time() - t0:.0f}s")
+    print(f"tokenizer: {len(tok.merges)} merges in {time.time() - t0:.0f}s"
+          f"{' + ' + ' '.join(markers) if markers else ''}")
 train_ids = torch.tensor(tok.encode(train_text), dtype=torch.long)
 val_ids = torch.tensor(tok.encode(val_text), dtype=torch.long)
-if args.finetune and tok.eos_id is not None:
+if tok.eos_id is not None and EOS in markers:
     print(f"examples: train {train_text.count(EOS):,} | val {val_text.count(EOS):,}")
-print(f"vocab {len(tok)} | train {len(train_ids):,} tokens ({len(train_text) / len(train_ids):.2f} chars/token)"
+print(f"vocab {len(tok)} | train {len(train_ids):,} tokens ({len(train_text) / max(1, len(train_ids)):.2f} chars/token)"
       f" | val {len(val_ids):,} tokens")
 
 B, T = args.batch_size, args.block_size
 # fixed, evenly spaced validation windows: the same text is scored at every eval
-n_win = min(args.eval_windows, (len(val_ids) - 2) // T)
-if n_win < 1:
-    raise SystemExit(f"val.txt is only {len(val_ids)} tokens; it needs more than the {T}-token context")
-val_starts = torch.linspace(0, len(val_ids) - T - 2, n_win).long().tolist()
+custom_data.check_lengths(len(train_ids), len(val_ids), T)
+val_starts = custom_data.eval_starts(len(val_ids), T, args.eval_windows)
+n_win = len(val_starts)
 
 
 def get_batch(t=T):
@@ -232,7 +272,7 @@ elif args.compile:
     model = torch.compile(raw_model)
 print(f"model: {raw_model.num_params() / 1e6:.2f}M parameters | {args.n_layer} layers, {args.n_head} heads, "
       f"d_model {args.n_embd}, SwiGLU {args.mlp_hidden}, context {T}, RoPE + RMSNorm")
-print(f"one epoch = {len(train_ids) // (B * T)} steps; validating on {n_win * T:,} tokens at context {T}")
+print(f"one epoch = {max(1, len(train_ids) // (B * args.grad_accum * T))} steps; validating on {n_win * T:,} tokens at context {T}")
 if short_until:
     print(f"context schedule: {args.short_block} tokens for steps 0-{short_until - 1}, then {T}")
 
@@ -261,7 +301,7 @@ header = "step,train_loss,val_loss,val_ppl,lr\n"
 kept = []
 if args.resume and os.path.exists(path("losses.csv")):
     keep_upto = start_it if from_last else start_it - 1
-    kept = [l for l in open(path("losses.csv")).read().splitlines()[1:] if l and int(l.split(",")[0]) <= keep_upto]
+    kept = [l for l in custom_data.read_text(path("losses.csv")).splitlines()[1:] if l and int(l.split(",")[0]) <= keep_upto]
 log = open(path("losses.csv"), "w")
 log.write(header + "".join(l + "\n" for l in kept)); log.flush()
 
@@ -292,26 +332,41 @@ for it in range(start_it, args.iters + 1):
         save_last(it - 1)                        # weights after step it-1 = state before step it
     if it == short_until and short_until and it > start_it:
         print(f"step {it:5d} | switching to the full {T}-token context", flush=True)
-    x, y = get_batch(args.short_block if it < short_until else T)
-    with amp_ctx():
-        _, loss = model(x, y)
+    ctx_len = args.short_block if it < short_until else T
     opt.zero_grad(set_to_none=True)
-    if scaler is not None:                       # CUDA float16
-        scaler.scale(loss).backward()
+    for _ in range(args.grad_accum):             # micro-batches; gradients add up
+        x, y = get_batch(ctx_len)
+        with amp_ctx():
+            _, loss = model(x, y)
+        loss = loss / args.grad_accum
+        if scaler is not None:                   # CUDA float16
+            scaler.scale(loss).backward()
+        else:
+            loss.backward()
+        if on_xla and args.grad_accum > 1:
+            runtime.sync(dev)                    # keep each micro-batch graph small
+    if scaler is not None:
         scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
         scaler.step(opt)
         scaler.update()
     else:                                        # TPU bfloat16 (XLA or native), MPS / CPU float32
-        loss.backward()
         torch.nn.utils.clip_grad_norm_(raw_model.parameters(), args.grad_clip)
         if on_xla:
             xm.optimizer_step(opt)               # all-reduces gradients across cores, then steps
         else:
             opt.step()                           # CUDA-less eager devices, incl. native "tpu"
     runtime.sync(dev)                            # XLA: run this step's graph now; no-op elsewhere
+    if custom_data.stop_requested(OUT):          # <out_dir>/.stop, e.g. miniGPT Studio's Pause
+        save_last(it)                            # step `it` is applied; --resume continues at it + 1
+        runtime.atomic_save(checkpoint_dict(raw_model, it, best), path("final.pt"))
+        log.close()
+        print(f"paused after step {it}. best val loss {best:.3f} (perplexity {math.exp(best):.2f}) in "
+              f"{path('model.pt')}; continue with --resume (state in {path('last.pt')})", flush=True)
+        sys.exit(0)
 
 save_last(it - 1)                                # every step before `it` has been applied
 runtime.atomic_save(checkpoint_dict(raw_model, it, best), path("final.pt"))
+log.close()
 print(f"{'stopped early' if stopped_early else 'finished'} at step {it}. best val loss {best:.3f} "
       f"(perplexity {math.exp(best):.2f}) in {path('model.pt')}; final weights in {path('final.pt')}")
