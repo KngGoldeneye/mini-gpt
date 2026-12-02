@@ -1,25 +1,42 @@
-// mini-gpt v2 in the browser: BPE tokenizer + transformer forward pass in plain JavaScript.
+// mini-gpt in the browser: BPE tokenizer + transformer forward pass in plain JavaScript.
 // Mirrors bpe.py and model.py (RoPE, RMSNorm, SwiGLU, tied embeddings), so the
 // numbers match the PyTorch model. Works in browsers and in Node (for tests).
 
 // ---------------------------------------------------------------- tokenizer
-const PATTERN = /'(?:s|t|re|ve|m|ll|d)| ?[A-Za-z_]+| ?[0-9]{1,3}| ?[^\sA-Za-z0-9_]+|\s+(?!\S)|\s+/g;
+const WORD_PATTERN = String.raw`'(?:s|t|re|ve|m|ll|d)| ?[A-Za-z_]+| ?[0-9]{1,3}| ?[^\sA-Za-z0-9_]+|\s+(?!\S)|\s+`;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Unicode -> ASCII after NFKD decomposition (accents are dropped separately). Same table as bpe.py.
+const FOLD = {
+  "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u2032": "'", "\u00b4": "'", "\u02bc": "'",
+  "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u2033": '"', "\u00ab": '"', "\u00bb": '"',
+  "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2015": "-", "\u2212": "-",
+  "\u2026": "...", "\u2022": "*", "\u00b7": "*", "\u00d7": "x", "\u00f7": "/", "\u2044": "/",
+  "\u00df": "ss", "\u00e6": "ae", "\u00c6": "AE", "\u0153": "oe", "\u0152": "OE", "\u00f8": "o", "\u00d8": "O",
+  "\u0142": "l", "\u0141": "L", "\u0111": "d", "\u0110": "D", "\u00f0": "d", "\u00fe": "th", "\u0131": "i",
+  "\u00a0": " ", "\u2009": " ", "\u200a": " ", "\u202f": " ", "\u3000": " ",
+  "\u200b": "", "\u200c": "", "\u200d": "", "\ufeff": "", "\u00ad": "",
+};
+const FOLD_RE = new RegExp("[" + Object.keys(FOLD).join("") + "]", "g");
+
+export function fold(text) {
+  if (!/[^\x00-\x7f]/.test(text)) return text;
+  return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(FOLD_RE, (c) => FOLD[c]);
+}
 
 export class Tokenizer {
-  constructor({ base_chars, merges }) {
+  constructor({ base_chars, merges, specials = [] }) {
     this.vocab = [...base_chars, ...merges.map(([a, b]) => a + b)];
     this.stoi = new Map(this.vocab.map((t, i) => [t, i]));
     this.ranks = new Map(merges.map(([a, b], r) => [a + "\u0000" + b, r]));
+    this.specials = specials;
+    this.pattern = new RegExp([...specials.map(escapeRe), WORD_PATTERN].join("|"), "g");
     this.cache = new Map();
   }
+  specialId(s) { return this.stoi.get(s); }
   static normalize(text) {
-    text = text.replace(/\r\n/g, "\n").replace(/\t/g, "    ");
-    let out = "";
-    for (const c of text) {
-      const k = c.charCodeAt(0);
-      out += c === "\n" || (k >= 32 && k < 127) ? c : "?";
-    }
-    return out;
+    text = fold(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\t/g, "    ");
+    return text.replace(/[^\n\x20-\x7e]/gu, "?");
   }
   encodeChunk(chunk) {
     if (this.cache.has(chunk)) return this.cache.get(chunk);
@@ -38,7 +55,7 @@ export class Tokenizer {
     return ids;
   }
   encode(text) {
-    return (Tokenizer.normalize(text).match(PATTERN) || []).flatMap((c) => this.encodeChunk(c));
+    return (Tokenizer.normalize(text).match(this.pattern) || []).flatMap((c) => this.encodeChunk(c));
   }
   decode(ids) {
     return ids.map((i) => this.vocab[i]).join("");
@@ -106,11 +123,27 @@ function loadWeights(meta, buffer) {
 
 // ---------------------------------------------------------------- model
 export class GPT {
-  static async load(base = "web/") {
-    const [meta, buf] = await Promise.all([
-      fetch(base + "model.json").then((r) => r.json()),
-      fetch(base + "model.bin").then((r) => r.arrayBuffer()),
-    ]);
+  // Loads <base><prefix>.json + <base><prefix>.bin, e.g. web/model_v5_chat.json + .bin.
+  static async load(base = "web/", prefix = "model", onProgress = null) {
+    const ok = (r) => { if (!r.ok) throw new Error(`${r.url}: HTTP ${r.status}`); return r; };
+    const meta = await fetch(base + prefix + ".json").then(ok).then((r) => r.json());
+    const res = ok(await fetch(base + prefix + ".bin"));
+    let buf;
+    const total = +res.headers.get("content-length") || 0;
+    if (onProgress && res.body && total) {        // stream so the page can show a progress bar
+      const parts = [], reader = res.body.getReader();
+      let got = 0;                                 // (content-length may be the compressed size)
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); got += value.length;
+        onProgress(Math.min(1, got / total));
+      }
+      const out = new Uint8Array(got);
+      let o = 0;
+      for (const p of parts) { out.set(p, o); o += p.length; }
+      buf = out.buffer;
+    } else buf = await res.arrayBuffer();
     return new GPT(meta, buf);
   }
   constructor(meta, buffer) {

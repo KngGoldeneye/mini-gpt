@@ -3,24 +3,105 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>mini-gpt, opened up</title>
-  <meta name="description" content="A 6-million-parameter language model running in your browser. Type a prompt and watch it pick each token.">
+  <title>mini-gpt v5 Chat: a 35M everyday chatbot in your browser</title>
+  <meta name="description" content="A 35-million-parameter chatbot trained from scratch on everyday English, running entirely in your browser. Chat with it, then open the token inspector to see how it picks each word.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="web/style.css">
 </head>
 <body>
-  <header class="masthead">
-    <h1>mini-gpt, opened up</h1>
-    <p class="lede">A tiny language model running in your browser. Give it the start of some code or an essay, then watch it write one token at a time. Click any token to see what the model was thinking when it chose it.</p>
-    <p class="stats" id="stats">Loading the model&hellip;</p>
+  <header class="banner" aria-labelledby="model-title">
+    <div class="banner-inner">
+      <p class="eyebrow">mini-gpt &middot; trained from scratch &middot; runs entirely in your browser</p>
+      <h1 id="model-title">v5 Chat (35M Everyday Chatbot)</h1>
+      <p class="lede">A small language model trained on everyday English &mdash; simple encyclopedia articles, stories, explanations and conversations &mdash; then taught to chat. No server: every word is computed on your device.</p>
+      <dl class="facts" id="facts">
+        <div><dt>Parameters</dt><dd id="f-params">35.6M</dd></div>
+        <div><dt>Layers &times; heads</dt><dd id="f-layers">10 &times; 8</dd></div>
+        <div><dt>Context</dt><dd id="f-ctx">1,024 tokens</dd></div>
+        <div><dt>Vocabulary</dt><dd id="f-vocab">8,288 tokens</dd></div>
+        <div><dt>Training</dt><dd id="f-train">&hellip;</dd></div>
+      </dl>
+      <div class="load" id="load" aria-hidden="true"><div class="load-bar" id="load-bar"></div></div>
+      <p class="stats" id="stats" role="status">Loading the model&hellip;</p>
+    </div>
   </header>
 
+  <nav class="modes" role="tablist" aria-label="View">
+    <button type="button" role="tab" id="tab-chat" aria-controls="chat-view" aria-selected="true" data-mode="chat">Chat</button>
+    <button type="button" role="tab" id="tab-inspect" aria-controls="inspect-view" aria-selected="false" data-mode="inspect">Token inspector</button>
+  </nav>
+
+  <!-- ===================================================== chat -->
+  <section class="chat" id="chat-view" role="tabpanel" aria-labelledby="tab-chat">
+    <div class="chat-main">
+      <div class="thread" id="thread" aria-live="polite" aria-label="Conversation">
+        <div class="welcome" id="welcome">
+          <h2>Hi! I&rsquo;m v5 Chat.</h2>
+          <p>Say hello, ask an everyday &ldquo;how&rdquo; or &ldquo;why&rdquo; question, or ask for ideas. I&rsquo;m small, so I make mistakes &mdash; please double-check anything important.</p>
+          <div class="starters" role="group" aria-label="Starter prompts">
+            <button type="button" data-starter="Hi! What can we talk about?">Hi! What can we talk about?</button>
+            <button type="button" data-starter="How do rainbows form?">How do rainbows form?</button>
+            <button type="button" data-starter="Give me 3 fun weekend ideas">Give me 3 fun weekend ideas</button>
+            <button type="button" data-starter="Why do cats purr?">Why do cats purr?</button>
+            <button type="button" data-starter="Can you tell me a short story about a brave little turtle?">Tell me a short story</button>
+            <button type="button" data-starter="What should I cook for dinner tonight?">What should I cook tonight?</button>
+          </div>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <label class="sr-only" for="chat-input">Message</label>
+        <textarea id="chat-input" rows="1" placeholder="Message v5 Chat&hellip;" title="Enter sends; Shift+Enter starts a new line" disabled></textarea>
+        <button type="submit" class="primary" id="send" disabled>Send</button>
+        <button type="button" id="chat-stop" hidden>Stop</button>
+      </form>
+      <div class="chat-meta">
+        <span id="ctx-meter">Context: 0 of 1,024 tokens</span>
+        <span class="chat-meta-actions">
+          <button type="button" id="new-chat">New chat</button>
+          <button type="button" id="to-inspector" title="Open this conversation in the token inspector">Inspect the tokens</button>
+        </span>
+      </div>
+    </div>
+
+    <aside class="chat-side" aria-label="Reply settings">
+      <details open id="chat-settings">
+        <summary>Reply settings</summary>
+        <div class="knobs">
+          <label>
+            <span>Temperature <output id="c-temp-out">0.70</output></span>
+            <input type="range" id="c-temp" min="0" max="1.5" step="0.05" value="0.7">
+            <small>Lower is more focused and predictable; higher is more varied.</small>
+          </label>
+          <label>
+            <span>Top-k <output id="c-topk-out">40</output></span>
+            <input type="range" id="c-topk" min="0" max="100" step="1" value="40">
+          </label>
+          <label>
+            <span>Top-p <output id="c-topp-out">0.90</output></span>
+            <input type="range" id="c-topp" min="0.5" max="1" step="0.01" value="0.9">
+          </label>
+          <label>
+            <span>Repetition penalty <output id="c-rep-out">1.10</output></span>
+            <input type="range" id="c-rep" min="1" max="1.5" step="0.01" value="1.1">
+          </label>
+          <label>
+            <span>Longest reply <output id="c-len-out">300</output> tokens</span>
+            <input type="range" id="c-len" min="20" max="600" step="10" value="300">
+          </label>
+        </div>
+      </details>
+      <p class="hint side-note">The whole conversation is fed to the model as one text, with <code>&lt;|user|&gt;</code> and <code>&lt;|assistant|&gt;</code> markers between turns. A reply ends when the model writes <code>&lt;|endoftext|&gt;</code> or starts the next <code>&lt;|user|&gt;</code> turn. Once the chat passes 1,024 tokens, the oldest messages slide out of view.</p>
+    </aside>
+  </section>
+
+  <!-- ===================================================== token inspector -->
+  <div id="inspect-view" role="tabpanel" aria-labelledby="tab-inspect" hidden>
   <ol class="pipeline" id="pipeline" aria-label="What happens for every new token">
     <li data-stage="1"><b>Split into tokens</b><span>Text becomes a list of subword pieces</span></li>
-    <li data-stage="2"><b>Look up vectors</b><span>Each token becomes a list of 288 numbers</span></li>
-    <li data-stage="3"><b>Attention + MLP, &times;6</b><span>Tokens share information; RoPE marks position</span></li>
+    <li data-stage="2"><b>Look up vectors</b><span id="stage-dim">Each token becomes a list of 512 numbers</span></li>
+    <li data-stage="3"><b id="stage-layers">Attention + MLP, &times;10</b><span>Tokens share information; RoPE marks position</span></li>
     <li data-stage="4"><b>Score every token</b><span>One score for each of the vocabulary&rsquo;s tokens</span></li>
     <li data-stage="5"><b>Pick one</b><span>Temperature and top-k shape the odds</span></li>
     <li data-stage="6"><b>Append, repeat</b><span>The choice becomes part of the input</span></li>
@@ -30,14 +111,16 @@
     <section class="controls" aria-labelledby="prompt-h">
       <h2 id="prompt-h">Prompt</h2>
       <div class="presets" role="group" aria-label="Example prompts">
-        <button type="button" data-preset="def binary_search(arr, target):&#10;    &quot;&quot;&quot;">Code: binary search</button>
-        <button type="button" data-preset="class Stack:&#10;    def __init__(self):&#10;">Code: a stack class</button>
-        <button type="button" data-preset="The main argument for this change is">Essay: an argument</button>
-        <button type="button" data-preset="Rationale&#10;&#10;Python has always">Essay: a rationale</button>
+        <button type="button" data-preset="&lt;|user|&gt;&#10;How do rainbows form?&#10;&lt;|assistant|&gt;&#10;">Chat: rainbows</button>
+        <button type="button" data-preset="&lt;|user|&gt;&#10;Give me 3 fun weekend ideas&#10;&lt;|assistant|&gt;&#10;">Chat: weekend ideas</button>
+        <button type="button" data-preset="The Moon is">Encyclopedia: the Moon</button>
+        <button type="button" data-preset="Once upon a time, in a small village by the sea,">Story: once upon a time</button>
       </div>
       <label class="sr-only" for="prompt">Prompt text</label>
-      <textarea id="prompt" spellcheck="false" rows="6">def binary_search(arr, target):
-    """</textarea>
+      <textarea id="prompt" spellcheck="false" rows="6"><|user|>
+How do rainbows form?
+<|assistant|>
+</textarea>
 
       <div class="live-tokens">
         <p class="hint" id="tok-summary">Your prompt as tokens</p>
@@ -67,8 +150,8 @@
         </label>
         <label>
           <span>Length <output id="len-out">200</output> tokens</span>
-          <input type="range" id="len" min="10" max="1000" step="10" value="200">
-          <small>Past 512 tokens the context window slides and the oldest text drops out of view.</small>
+          <input type="range" id="len" min="10" max="1500" step="10" value="200">
+          <small>Past 1,024 tokens the context window slides and the oldest text drops out of view.</small>
         </label>
         <fieldset class="speed">
           <legend>Speed</legend>
@@ -116,17 +199,22 @@
       </article>
     </div>
   </section>
+  </div>
 
   <section class="learn" aria-labelledby="learn-h">
     <h2 id="learn-h">How it works</h2>
     <div class="learn-cols">
       <details open>
         <summary>Tokens</summary>
-        <p>The model never sees letters. A byte-pair-encoding tokenizer learned 3,000 merges from the training text, so common pieces like <code>&nbsp;return</code>, <code>&nbsp;self</code>, <code>import</code> or a newline plus indentation become a single token. Watch the chips under the prompt change as you type.</p>
+        <p>The model never sees letters. A byte-pair-encoding tokenizer learned 8,192 merges from everyday English, so common pieces like <code>&nbsp;the</code>, <code>&nbsp;because</code> or <code>ing</code> become single tokens. The chat markers <code>&lt;|user|&gt;</code>, <code>&lt;|assistant|&gt;</code> and <code>&lt;|endoftext|&gt;</code> are one token each. Open the token inspector to watch your text being split.</p>
       </details>
       <details open>
+        <summary>From text predictor to chatbot</summary>
+        <p>First the model was pre-trained on about 110 MB of text (Simple English Wikipedia, stories and explanations, and everyday two-person dialogues) to predict the next token. Then it was fine-tuned on about 14,000 conversations written with chat markers, with the loss counted only on the assistant&rsquo;s replies, so it learned to answer rather than to imitate the user.</p>
+      </details>
+      <details>
         <summary>Predicting the next token</summary>
-        <p>For every position, the model outputs a score for each token in its vocabulary. Softmax turns those scores into probabilities. That is the whole job: guess what comes next. Writing longer text is just repeating that guess and feeding each answer back in.</p>
+        <p>For every position, the model outputs a score for each token in its vocabulary. Softmax turns those scores into probabilities. That is the whole job: guess what comes next. A chat reply is just that guess repeated, with each answer fed back in, until the model writes the marker that ends its turn.</p>
       </details>
       <details>
         <summary>Attention</summary>
@@ -134,25 +222,25 @@
       </details>
       <details>
         <summary>Sampling settings</summary>
-        <p>The model gives odds, not a single answer. In order: the repetition penalty lowers the score of tokens already in view; temperature divides the scores, sharpening (below 1) or flattening (above 1) the odds; top-k keeps only the k best candidates; top-p keeps the fewest candidates whose odds reach p. Compare the pale and blue bars, and look for the labels on tokens a setting changed.</p>
+        <p>The model gives odds, not a single answer. In order: the repetition penalty lowers the score of tokens already in view; temperature divides the scores, sharpening (below 1) or flattening (above 1) the odds; top-k keeps only the k best candidates; top-p keeps the fewest candidates whose odds reach p.</p>
       </details>
       <details>
         <summary>What is inside each layer</summary>
-        <p>Every layer is RMSNorm, then attention, then RMSNorm, then a SwiGLU feed-forward network, with each part's output added back onto its input. RMSNorm keeps the numbers at a steady size. SwiGLU computes two projections of each token and lets one gate the other, a design most modern language models use. The output layer reuses the input embedding table, which saves about 900,000 parameters.</p>
+        <p>Every layer is RMSNorm, then attention, then RMSNorm, then a SwiGLU feed-forward network, with each part's output added back onto its input. The output layer reuses the input embedding table, which saves about 4 million parameters.</p>
       </details>
       <details>
         <summary>Why it makes mistakes</summary>
-        <p>This model has about 6 million parameters and read about 6 MB of Python code and writing about Python. Models like Claude are thousands of times bigger and read trillions of words. It learns what code and essays look like, such as indentation, keywords and sentence rhythm, much better than what they mean.</p>
+        <p>This model has about 35 million parameters and read about 110 MB of text. Models like Claude are thousands of times bigger and read trillions of words. It learns how friendly, fluent English sounds much better than which facts are true, so it can be confidently wrong.</p>
       </details>
       <details>
         <summary>Context window</summary>
-        <p>It can see at most 512 tokens at once. When the text gets longer, the window slides: the oldest token's cached keys and values are dropped, and those tokens fade in the output. Because RoPE only cares about relative distance, the rest of the cache stays valid and nothing has to be recomputed.</p>
+        <p>It can see at most 1,024 tokens at once, enough for a long chat. When the conversation gets longer, the window slides: the oldest token's cached keys and values are dropped. Because RoPE only cares about relative distance, the rest of the cache stays valid and nothing has to be recomputed.</p>
       </details>
     </div>
   </section>
 
   <footer class="foot">
-    <p>Trained from scratch with PyTorch, quantised to 8-bit integers (6 MB), then run here in plain JavaScript with no server. Code, data and training script: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
+    <p>Trained from scratch with PyTorch, quantised to 8-bit integers (about 36 MB), then run here in plain JavaScript with no server. Training data: Simple English Wikipedia (CC-BY-SA), Cosmopedia and OpenAssistant (Apache-2.0), SODA (CC-BY-4.0), databricks-dolly-15k (CC-BY-SA); see <a href="https://github.com/KngGoldeneye/mini-gpt/blob/v5/THIRD_PARTY_NOTICES_V5.md">THIRD_PARTY_NOTICES_V5.md</a>. Code, data scripts and training instructions: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
   </footer>
 
   <script type="module" src="web/app.js"></script>

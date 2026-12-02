@@ -1,5 +1,8 @@
 import { GPT, sample } from "./gpt.js";
 
+// The v5 site publishes one model: v5 Chat (web/model_v5_chat.json + .bin).
+const MODEL_PREFIX = "model_v5_chat";
+
 const $ = (id) => document.getElementById(id);
 const els = {
   stats: $("stats"), prompt: $("prompt"), chips: $("prompt-chips"), tokSummary: $("tok-summary"),
@@ -11,10 +14,12 @@ const els = {
   bars: $("bars"), heads: $("heads"), attnCtx: $("attn-ctx"), headsNote: $("heads-note"),
 };
 const TOP_N = 12;            // rows shown in the probability chart
-const KEEP_ATTENTION = 400;  // keep attention maps for the most recent tokens only (64 heads x 512 each for v3)
+const KEEP_ATTENTION = 300;  // keep attention maps for the most recent tokens only (80 heads x 1,024 each for v5)
 const DELAY = { slow: 650, normal: 60, fast: 0 };
 
 let model, tok;
+let owner = null;            // which view's text is in the model's KV cache: "chat" or "inspect"
+let endIds = new Set();      // tokens that end a reply/document: <|endoftext|>, <|user|>, <|assistant|>
 const S = {
   ids: [],          // every token so far, prompt first
   promptLen: 0,
@@ -304,6 +309,7 @@ async function prime() {
   const ids = tok.encode(text);
   if (!ids.length) { status("Type a prompt first."); return false; }
   model.reset();
+  owner = "inspect";
   Object.assign(S, { ids: [], records: [], checkFrom: 0, goneUpTo: 0, promptLen: ids.length,
                      pending: null, primedFor: text, selected: -1 });
   els.inspGrid.hidden = true;
@@ -340,10 +346,11 @@ async function generateOne(cfg) {
   select(j);
   S.pending = model.step(rec.chosen);        // the KV cache slides once it is full
   markGone(model.windowStart());
-  // Documents in the training data are separated by two blank lines.
-  const written = tok.decode(S.ids.slice(Math.max(S.promptLen, S.checkFrom)));
-  if (/\n\n\n/.test(written)) {
-    status(`The model wrote two blank lines, which is how documents ended in its training data, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate to make it carry on anyway.`);
+  // A chat model ends its turn with <|endoftext|> (or by starting the next <|user|> turn);
+  // older models separated documents with two blank lines.
+  if (endIds.size ? endIds.has(rec.chosen) : /\n\n\n/.test(tok.decode(S.ids.slice(Math.max(S.promptLen, S.checkFrom))))) {
+    const what = endIds.size ? `wrote ${tok.vocab[rec.chosen]}, which ends a reply or document` : "wrote two blank lines, which is how documents ended in its training data";
+    status(`The model ${what}, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate to make it carry on anyway.`);
     S.docEnded = true;
     return false;
   }
@@ -373,7 +380,7 @@ async function run(count) {
   const resumed = S.docEnded && S.primedFor === els.prompt.value;
   S.docEnded = false;
   try {
-    if (S.primedFor !== els.prompt.value || !S.pending) {
+    if (S.primedFor !== els.prompt.value || !S.pending || owner !== "inspect") {
       if (!(await prime())) return;
     }
     if (resumed) S.checkFrom = S.ids.length;
@@ -406,17 +413,200 @@ bindOut(els.topp, els.toppOut, (v) => (v >= 1 ? "off" : v.toFixed(2)));
 bindOut(els.rep, els.repOut, (v) => (v === 1 ? "off" : v.toFixed(2)));
 bindOut(els.len, els.lenOut, (v) => v);
 
-// ---------------------------------------------------------------- boot
-(async () => {
+// ---------------------------------------------------------------- chat
+// The conversation is one token stream in the model's KV cache:
+//   <|user|>\n{message}\n<|assistant|>\n{reply}\n<|user|>\n...
+// Each new message feeds only its own tokens; the reply is sampled until the model
+// writes <|endoftext|> or starts another turn. The end marker itself is not fed.
+const C = {
+  fed: [],          // token ids in the model's cache, oldest first
+  pending: null,    // model output after the last fed token
+  busy: false,
+  stopReq: false,
+};
+const chatEls = {
+  thread: $("thread"), welcome: $("welcome"), input: $("chat-input"), send: $("send"), stop: $("chat-stop"),
+  composer: $("composer"), meter: $("ctx-meter"), newChat: $("new-chat"), toInspector: $("to-inspector"),
+  temp: $("c-temp"), topk: $("c-topk"), topp: $("c-topp"), rep: $("c-rep"), len: $("c-len"),
+};
+const chatSettings = () => ({
+  temperature: +chatEls.temp.value, topK: +chatEls.topk.value, topP: +chatEls.topp.value,
+  repetitionPenalty: +chatEls.rep.value, maxNew: +chatEls.len.value,
+});
+const yieldUI = () => new Promise((r) => setTimeout(r, 0));
+
+function bubble(role, text = "") {
+  chatEls.welcome.hidden = true;
+  const row = document.createElement("div");
+  row.className = `msg ${role}`;
+  const who = document.createElement("span");
+  who.className = "who";
+  who.textContent = role === "user" ? "You" : "v5 Chat";
+  const b = document.createElement("div");
+  b.className = "bubble";
+  b.textContent = text;
+  row.append(who, b);
+  chatEls.thread.append(row);
+  chatEls.thread.scrollTop = chatEls.thread.scrollHeight;
+  return b;
+}
+
+function updateMeter() {
+  const W = model.cfg.block_size, n = C.fed.length;
+  chatEls.meter.textContent = n <= W
+    ? `Context: ${n.toLocaleString()} of ${W.toLocaleString()} tokens`
+    : `Context: ${n.toLocaleString()} tokens; the model sees the latest ${W.toLocaleString()}, so the oldest messages have slid out of view`;
+  chatEls.meter.classList.toggle("full", n > W);
+}
+
+function setChatBusy(on) {
+  C.busy = on;
+  chatEls.send.disabled = on;
+  chatEls.stop.hidden = !on;
+  chatEls.newChat.disabled = on;
+  chatEls.toInspector.disabled = on;
+  for (const b of document.querySelectorAll("[data-starter]")) b.disabled = on;
+}
+
+async function feed(ids) {
+  if (owner !== "chat") {            // the inspector used the model: rebuild the chat's cache
+    model.reset();
+    owner = "chat";
+    const old = C.fed;
+    C.fed = [];
+    ids = [...old, ...ids];
+  }
+  for (let i = 0; i < ids.length; i++) {
+    C.pending = model.step(ids[i]);
+    C.fed.push(ids[i]);
+    if (i % 16 === 15) await yieldUI();
+  }
+}
+
+async function sendMessage(text) {
+  text = text.trim().replace(/<\|/g, "< |");      // typed text can't fake a chat marker
+  if (!text || C.busy || !model) return;
+  setChatBusy(true);
+  C.stopReq = false;
+  bubble("user", text);
+  const out = bubble("assistant");
+  out.classList.add("thinking");
   try {
-    model = await GPT.load("web/");
+    const last = C.fed.length ? tok.vocab[C.fed[C.fed.length - 1]] : "\n";
+    const seg = (last.endsWith("\n") ? "" : "\n") + `${model.meta.chat.user}\n${text}\n${model.meta.chat.assistant}\n`;
+    await feed(tok.encode(seg));
+    out.classList.remove("thinking");
+    out.classList.add("typing");
+    const cfg = chatSettings(), W = model.cfg.block_size, reply = [];
+    let ended = false;
+    for (let n = 0; n < cfg.maxNew && !C.stopReq; n++) {
+      const s = sample(C.pending.logits, C.fed.slice(-W), cfg);
+      if (endIds.has(s.id)) { ended = true; break; }
+      reply.push(s.id);
+      await feed([s.id]);
+      out.textContent = tok.decode(reply).trim();
+      if (n % 2 === 1) { chatEls.thread.scrollTop = chatEls.thread.scrollHeight; updateMeter(); await yieldUI(); }
+    }
+    out.textContent = tok.decode(reply).trim() || "(no reply; try asking again)";
+    if (!ended) {
+      const note = document.createElement("span");
+      note.className = "cut-note";
+      note.textContent = C.stopReq ? " (stopped)" : " (reached the reply length limit)";
+      out.append(note);
+    }
+  } finally {
+    out.classList.remove("thinking", "typing");
+    chatEls.thread.scrollTop = chatEls.thread.scrollHeight;
+    updateMeter();
+    setChatBusy(false);
+    chatEls.input.focus();
+  }
+}
+
+function newChat() {
+  if (C.busy) return;
+  Object.assign(C, { fed: [], pending: null });
+  if (owner === "chat") { model.reset(); owner = null; }
+  for (const m of chatEls.thread.querySelectorAll(".msg")) m.remove();
+  chatEls.welcome.hidden = false;
+  updateMeter();
+  chatEls.input.focus();
+}
+
+chatEls.composer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = chatEls.input.value;
+  chatEls.input.value = "";
+  autoGrow();
+  sendMessage(text);
+});
+chatEls.input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatEls.composer.requestSubmit(); }
+});
+function autoGrow() {
+  chatEls.input.style.height = "auto";
+  chatEls.input.style.height = Math.min(chatEls.input.scrollHeight + 2, 200) + "px";
+}
+chatEls.input.addEventListener("input", autoGrow);
+chatEls.stop.addEventListener("click", () => { C.stopReq = true; });
+chatEls.newChat.addEventListener("click", newChat);
+for (const b of document.querySelectorAll("[data-starter]")) b.addEventListener("click", () => sendMessage(b.dataset.starter));
+chatEls.toInspector.addEventListener("click", () => {
+  if (C.fed.length) {
+    els.prompt.value = tok.decode(C.fed.slice(-model.cfg.block_size));
+    renderPromptChips();
+  }
+  setMode("inspect");
+});
+bindOut(chatEls.temp, $("c-temp-out"), (v) => v.toFixed(2));
+bindOut(chatEls.topk, $("c-topk-out"), (v) => (v === 0 ? "off" : v));
+bindOut(chatEls.topp, $("c-topp-out"), (v) => (v >= 1 ? "off" : v.toFixed(2)));
+bindOut(chatEls.rep, $("c-rep-out"), (v) => (v === 1 ? "off" : v.toFixed(2)));
+bindOut(chatEls.len, $("c-len-out"), (v) => v);
+
+// ---------------------------------------------------------------- views
+function setMode(mode) {
+  for (const t of document.querySelectorAll("[role=tab]")) t.setAttribute("aria-selected", t.dataset.mode === mode);
+  $("chat-view").hidden = mode !== "chat";
+  $("inspect-view").hidden = mode !== "inspect";
+  if (mode === "chat") chatEls.input.focus();
+}
+for (const t of document.querySelectorAll("[role=tab]")) t.addEventListener("click", () => setMode(t.dataset.mode));
+
+// ---------------------------------------------------------------- boot
+if (matchMedia("(max-width: 1000px)").matches) $("chat-settings").open = false;   // phones: chat first
+(async () => {
+  const bar = $("load-bar");
+  try {
+    model = await GPT.load("web/", MODEL_PREFIX, (f) => { bar.style.width = (f * 100).toFixed(1) + "%"; });
     tok = model.tokenizer;
     const m = model.meta, c = model.cfg;
-    els.stats.textContent = `${(model.numParams() / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${tok.vocab.length.toLocaleString()}-token vocabulary and a ${c.block_size}-token context window that slides for longer text. Trained for ${m.step.toLocaleString()} steps; validation perplexity ${Math.exp(m.val_loss).toFixed(1)}.`;
+    $("load").hidden = true;
+    if (m.title) { $("model-title").textContent = m.title; document.title = `mini-gpt ${m.title}`; }
+    $("f-params").textContent = `${(model.numParams() / 1e6).toFixed(1)}M`;
+    $("f-layers").textContent = `${c.n_layer} × ${c.n_head}`;
+    $("f-ctx").textContent = `${c.block_size.toLocaleString()} tokens`;
+    $("f-vocab").textContent = `${tok.vocab.length.toLocaleString()} tokens`;
+    $("f-train").textContent = `${m.step.toLocaleString()} steps`;
+    $("stage-dim").textContent = `Each token becomes a list of ${c.n_embd} numbers`;
+    $("stage-layers").textContent = `Attention + MLP, ×${c.n_layer}`;
+    els.stats.textContent = `${(model.numParams() / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, d_model ${c.n_embd}, a ${tok.vocab.length.toLocaleString()}-token vocabulary and a ${c.block_size.toLocaleString()}-token context window. Fine-tuned for chat for ${m.step.toLocaleString()} steps; validation perplexity ${Math.exp(m.val_loss).toFixed(1)} on assistant replies.`;
+    if (m.chat) {
+      endIds = new Set([m.chat.end, m.chat.user, m.chat.assistant].map((t) => tok.specialId(t)));
+      chatEls.input.disabled = chatEls.send.disabled = false;
+    } else {
+      chatEls.welcome.querySelector("p").textContent = "This model was exported without chat markers, so only the token inspector is available.";
+      setMode("inspect");
+    }
+    updateMeter();
     renderPromptChips();
     els.go.disabled = els.step.disabled = false;
   } catch (err) {
-    els.stats.textContent = "The model files didn't load. If you opened index.html straight from disk, serve the folder instead (for example: python -m http.server) and open it from there.";
+    $("load").hidden = true;
+    els.stats.textContent = location.protocol === "file:"
+      ? "The model files didn't load. Opening index.html straight from disk doesn't work: serve the folder instead (for example: python -m http.server) and open it from there."
+      : `The v5 Chat weights (web/${MODEL_PREFIX}.json and .bin) didn't load. If they haven't been published yet, train and export them with the steps in colab_setup.md.`;
+    chatEls.welcome.querySelector("p").textContent = "The model isn't available yet, so chat is switched off.";
     console.error(err);
   }
 })();

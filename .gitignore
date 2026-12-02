@@ -12,3 +12,6 @@ checkpoints/.tmp-*
 data/manifest.json
 data/train.txt
 data/val.txt
+data_chat/
+checkpoints/ids-*.npy
+checkpoints_chat/

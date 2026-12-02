@@ -1,11 +1,18 @@
 """
 Train Mini-GPT on <data_dir>/train.txt, evaluate on <data_dir>/val.txt.
-Defaults are the v3 model (8 layers, 8 heads, d_model 384, 4,096 BPE merges, ~15.8M params).
+Defaults are the v5 model (10 layers, 8 heads, d_model 512, SwiGLU 1,360, 8,192 BPE
+merges = vocab 8,288, 1,024-token context, ~35.6M params).
 
-  python train.py                                # local: data/ -> checkpoints/
+  python train.py                                # pre-train: data/ -> checkpoints/
   python train.py --iters 3000 --lr 8e-4
   python train.py --reuse_tokenizer --resume     # continue after an interruption
-  python train.py --out_dir /content/drive/MyDrive/tiny_model   # e.g. Google Colab
+  python train.py --out_dir /content/drive/MyDrive/mini_gpt_v5   # e.g. Google Colab
+
+Chat fine-tuning (SFT) starts from a pre-trained checkpoint, keeps its tokenizer and
+architecture, and trains on data_chat/ with the loss on the assistant replies only:
+
+  python train.py --finetune --init_from checkpoints/model.pt --data_dir data_chat \
+      --out_dir checkpoints_chat --iters 1000 --lr 2e-4 --min_lr 2e-5 --warmup 50 --dropout 0.1
 
 Paths and device come from runtime.py: --data_dir / MINI_GPT_DATA_DIR,
 --out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > tpu > mps > cpu).
@@ -21,7 +28,8 @@ disconnect loses at most --save_every steps:
   losses.csv      train/val loss and validation perplexity
 Files are saved atomically (temp file + rename), so a cut-off write can't corrupt them.
 """
-import argparse, contextlib, math, os, time
+import argparse, contextlib, hashlib, json, math, os, time
+import numpy as np
 import torch
 import runtime
 from bpe import BPETokenizer
@@ -35,7 +43,7 @@ p.add_argument("--amp", choices=["auto", "on", "off"], default="auto",
                help="mixed precision: float16 on CUDA, bfloat16 on TPU; auto = on for CUDA and TPU")
 p.add_argument("--iters", type=int, default=1600)
 p.add_argument("--batch_size", type=int, default=16)
-p.add_argument("--block_size", type=int, default=512)
+p.add_argument("--block_size", type=int, default=1024)
 p.add_argument("--lr", type=float, default=1e-3)
 p.add_argument("--min_lr", type=float, default=1e-4)
 p.add_argument("--warmup", type=int, default=150)
@@ -46,11 +54,18 @@ p.add_argument("--short_block", type=int, default=256,
                help="train at this shorter context first (faster on CPU), then switch to --block_size")
 p.add_argument("--short_frac", type=float, default=0.7,
                help="fraction of steps at --short_block; 0 trains at full context throughout")
-p.add_argument("--n_layer", type=int, default=8)
+p.add_argument("--n_layer", type=int, default=10)
 p.add_argument("--n_head", type=int, default=8)
-p.add_argument("--n_embd", type=int, default=384)
-p.add_argument("--mlp_hidden", type=int, default=1024)
-p.add_argument("--merges", type=int, default=4096)
+p.add_argument("--n_embd", type=int, default=512)
+p.add_argument("--mlp_hidden", type=int, default=1360)
+p.add_argument("--merges", type=int, default=8192)
+p.add_argument("--finetune", action="store_true",
+               help="chat SFT: start from --init_from, keep its tokenizer and architecture, "
+                    "train on assistant replies only (data default: data_chat/)")
+p.add_argument("--init_from", default=None,
+               help="--finetune: pre-trained checkpoint (its tokenizer.json must sit next to it)")
+p.add_argument("--train_on_all", action="store_true",
+               help="--finetune: also train on the user turns (default: assistant replies only)")
 p.add_argument("--compile", action="store_true", help="torch.compile the model (faster on GPU; ignored on TPU)")
 p.add_argument("--eval_every", type=int, default=100)
 p.add_argument("--save_every", type=int, default=None, help="steps between last.pt saves (default: eval_every)")
@@ -62,8 +77,12 @@ p.add_argument("--resume", action="store_true",
 p.add_argument("--rewarm", type=int, default=50, help="LR re-warmup steps when resuming without optimizer state")
 args = p.parse_args()
 save_every = args.save_every or args.eval_every
+if args.finetune and not (args.init_from or args.resume):
+    p.error("--finetune needs --init_from PATH/model.pt (or --resume in an existing fine-tune folder)")
 
 # ---------- environment ----------
+if args.finetune and not args.data_dir:
+    args.data_dir = os.environ.get("MINI_GPT_CHAT_DIR") or "data_chat"
 DATA, OUT = runtime.data_dir(args.data_dir), runtime.out_dir(args.out_dir)
 dev = runtime.device(args.device)
 torch.manual_seed(1337)
@@ -92,17 +111,68 @@ print(f"data: {DATA}\noutput: {OUT}")
 # ---------- tokenizer + data ----------
 train_text = open(os.path.join(DATA, "train.txt")).read()
 val_text = open(os.path.join(DATA, "val.txt")).read()
+init_ck = None
+if args.finetune and args.init_from and not (args.resume and os.path.exists(path("last.pt"))):
+    init_ck = torch.load(args.init_from, map_location="cpu")
 if (args.reuse_tokenizer or args.resume) and os.path.exists(path("tokenizer.json")):
     tok = BPETokenizer.load(path("tokenizer.json"))
+elif args.finetune:
+    src = os.path.join(os.path.dirname(os.path.abspath(args.init_from)), "tokenizer.json")
+    tok = BPETokenizer.load(src)
+    tok.save(path("tokenizer.json"))
+    print(f"tokenizer: {len(tok.merges)} merges from {src}")
 else:
     t0 = time.time()
     tok = BPETokenizer.train(train_text, args.merges, verbose=False)   # train split only
     tok.save(path("tokenizer.json"))
     print(f"tokenizer: {args.merges} merges in {time.time() - t0:.0f}s")
-train_ids = torch.tensor(tok.encode(train_text), dtype=torch.long)
-val_ids = torch.tensor(tok.encode(val_text), dtype=torch.long)
+
+
+def encode_cached(text):
+    """Token ids for a text, cached in the output folder (encoding 110 MB takes a few minutes)."""
+    key = hashlib.sha256(text.encode()).hexdigest()[:16]
+    tkey = hashlib.sha256(json.dumps(tok.to_dict()).encode()).hexdigest()[:12]
+    cache = path(f"ids-{key}-{tkey}.npy")
+    if os.path.exists(cache):
+        return torch.from_numpy(np.load(cache).astype(np.int64))
+    arr = np.frombuffer(tok.encode_array(text), dtype=np.uint16).copy()
+    np.save(cache + ".tmp.npy", arr)
+    os.replace(cache + ".tmp.npy", cache)
+    return torch.from_numpy(arr.astype(np.int64))
+
+
+t0 = time.time()
+train_ids, val_ids = encode_cached(train_text), encode_cached(val_text)
 print(f"vocab {len(tok)} | train {len(train_ids):,} tokens ({len(train_text) / len(train_ids):.2f} chars/token)"
-      f" | val {len(val_ids):,} tokens")
+      f" | val {len(val_ids):,} tokens | encoded in {time.time() - t0:.0f}s")
+
+
+def reply_mask(ids):
+    """1 for every token the assistant writes: its reply and the marker that ends it
+    (<|user|> or <|endoftext|>); 0 for user turns and the <|assistant|> marker itself."""
+    a = tok.special_id("<|assistant|>")
+    close = (ids == tok.special_id("<|user|>")) | (ids == tok.special_id("<|endoftext|>"))
+    pos = torch.arange(len(ids))
+    last_a = torch.cummax(torch.where(ids == a, pos, -1), 0).values
+    last_c = torch.cummax(torch.where(close, pos, -1), 0).values
+    inside = last_a > last_c                       # state after reading token j
+    return torch.cat([torch.zeros(1, dtype=torch.bool), inside[:-1]]).to(torch.uint8)
+
+
+use_mask = args.finetune and not args.train_on_all
+if use_mask:
+    train_mask, val_mask = reply_mask(train_ids), reply_mask(val_ids)
+    print(f"chat SFT: training on assistant replies only ({train_mask.float().mean() * 100:.0f}% of train tokens)")
+
+if init_ck is not None:
+    ic = init_ck["config"]
+    for k in ("n_layer", "n_head", "n_embd", "mlp_hidden", "block_size"):
+        setattr(args, k, ic[k])
+    assert ic["vocab_size"] == len(tok), "tokenizer does not match the --init_from checkpoint"
+elif args.finetune and args.resume and os.path.exists(path("last.pt")):
+    ic = torch.load(path("last.pt"), map_location="cpu")["config"]
+    for k in ("n_layer", "n_head", "n_embd", "mlp_hidden", "block_size"):
+        setattr(args, k, ic[k])
 
 B, T = args.batch_size, args.block_size
 # fixed, evenly spaced validation windows: the same text is scored at every eval
@@ -110,18 +180,24 @@ n_win = min(args.eval_windows, (len(val_ids) - 1) // T)
 val_starts = torch.linspace(0, len(val_ids) - T - 2, n_win).long().tolist()
 
 
+def to_dev(*ts):
+    if dev.type == "cuda":
+        return tuple(t.pin_memory().to(dev, non_blocking=True) for t in ts)
+    return tuple(t.to(dev) for t in ts)
+
+
 def get_batch(t=T):
-    # same number of tokens per step whatever the context length
+    """(x, y) or, for chat SFT, (x, y, loss_mask). Same number of tokens per step at any context."""
     b = B * T // t
     ix = torch.randint(len(train_ids) - t - 1, (b,))
     x = torch.stack([train_ids[i:i + t] for i in ix])
     y = torch.stack([train_ids[i + 1:i + t + 1] for i in ix])
-    if dev.type == "cuda":
-        return x.pin_memory().to(dev, non_blocking=True), y.pin_memory().to(dev, non_blocking=True)
-    return x.to(dev), y.to(dev)
+    if use_mask:
+        return to_dev(x, y, torch.stack([train_mask[i + 1:i + t + 1] for i in ix]))
+    return to_dev(x, y)
 
 
-short_until = int(args.iters * args.short_frac) if args.short_block < T else 0
+short_until = int(args.iters * args.short_frac) if args.short_block < T and not args.finetune else 0
 
 
 @torch.no_grad()
@@ -131,9 +207,10 @@ def evaluate(model):
     with amp_ctx():
         for k in range(0, len(val_starts), B):
             s = val_starts[k:k + B]
-            x = torch.stack([val_ids[i:i + T] for i in s]).to(dev)
-            y = torch.stack([val_ids[i + 1:i + T + 1] for i in s]).to(dev)
-            tot += model(x, y)[1].item() * len(s)
+            batch = [torch.stack([val_ids[i:i + T] for i in s]), torch.stack([val_ids[i + 1:i + T + 1] for i in s])]
+            if use_mask:
+                batch.append(torch.stack([val_mask[i + 1:i + T + 1] for i in s]))
+            tot += model(*to_dev(*batch))[1].item() * len(s)
         tr = sum(model(*get_batch())[1].item() for _ in range(8)) / 8
     model.train()
     runtime.synchronize(dev)                     # finish queued work so the logged time is accurate
@@ -143,7 +220,11 @@ def evaluate(model):
 # ---------- model ----------
 cfg = GPTConfig(vocab_size=len(tok), block_size=T, n_layer=args.n_layer, n_head=args.n_head,
                 n_embd=args.n_embd, mlp_hidden=args.mlp_hidden, dropout=args.dropout)
-raw_model = GPT(cfg).to(dev)          # checkpoints always come from the uncompiled module
+raw_model = GPT(cfg)
+if init_ck is not None:
+    raw_model.load_state_dict(init_ck["model"])
+    print(f"fine-tuning from {args.init_from} (step {init_ck['step']}, val loss {init_ck['val_loss']:.3f})")
+raw_model = raw_model.to(dev)         # checkpoints always come from the uncompiled module
 opt = raw_model.configure_optimizer(args.lr, args.weight_decay)
 model = raw_model
 start_it, best, bad, rewarm_until, from_last = 0, float("inf"), 0, 0, False
@@ -238,9 +319,9 @@ for it in range(start_it, args.iters + 1):
         save_last(it - 1)                        # weights after step it-1 = state before step it
     if it == short_until and short_until and it > start_it:
         print(f"step {it:5d} | switching to the full {T}-token context", flush=True)
-    x, y = get_batch(args.short_block if it < short_until else T)
+    batch = get_batch(args.short_block if it < short_until else T)
     with amp_ctx():
-        _, loss = model(x, y)
+        _, loss = model(*batch)
     opt.zero_grad(set_to_none=True)
     if scaler is not None:                       # CUDA float16
         scaler.scale(loss).backward()

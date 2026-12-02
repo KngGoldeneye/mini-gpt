@@ -1,7 +1,8 @@
 """
-Mini-GPT (v2 architecture, v3 size): a small decoder-only (causal) transformer
-with modern components. v3 defaults: 8 layers, 8 heads, d_model 384, SwiGLU 1024,
-4,192-token vocabulary, 512-token context, about 15.8M parameters.
+Mini-GPT (v2 architecture, v5 size): a small decoder-only (causal) transformer
+with modern components. v5 defaults: 10 layers, 8 heads, d_model 512, SwiGLU 1360,
+8,288-token vocabulary, 1,024-token context, about 35.6M parameters.
+(v3 was 8 layers, 8 heads, d_model 384, SwiGLU 1024, vocab 4,192, context 512: 15.8M.)
 
   - RoPE (rotary position embeddings): position is encoded by rotating each
     query/key pair by an angle proportional to its position, so attention
@@ -20,12 +21,12 @@ import torch.nn.functional as F
 
 @dataclass
 class GPTConfig:
-    vocab_size: int = 4192     # 96 base characters + 4,096 BPE merges
-    block_size: int = 512      # context length, in tokens
-    n_layer: int = 8
+    vocab_size: int = 8288     # 96 base characters + 8,192 BPE merges
+    block_size: int = 1024     # context length, in tokens
+    n_layer: int = 10
     n_head: int = 8
-    n_embd: int = 384
-    mlp_hidden: int = 1024     # SwiGLU hidden size (~8/3 x n_embd)
+    n_embd: int = 512
+    mlp_hidden: int = 1360     # SwiGLU hidden size (~8/3 x n_embd)
     dropout: float = 0.1
     rope_base: float = 10000.0
     norm_eps: float = 1e-5
@@ -138,7 +139,9 @@ class GPT(nn.Module):
     def num_params(self):
         return sum(p.numel() for p in self.parameters())
 
-    def forward(self, idx, targets=None):
+    def forward(self, idx, targets=None, loss_mask=None):
+        """loss_mask (same shape as targets, 0/1): average the loss over the masked-in
+        targets only. Chat fine-tuning uses it to train on assistant replies only."""
         T = idx.shape[1]
         cos, sin = self.rope_cos[:T], self.rope_sin[:T]
         x = self.drop(self.tok_emb(idx))
@@ -146,17 +149,24 @@ class GPT(nn.Module):
             x = blk(x, cos, sin)
         logits = self.head(self.norm_f(x))
         loss = None
-        if targets is not None:
+        if targets is not None and loss_mask is None:
             loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+        elif targets is not None:
+            per_tok = F.cross_entropy(logits.view(-1, logits.size(-1)).float(), targets.view(-1), reduction="none")
+            m = loss_mask.reshape(-1).to(per_tok.dtype)
+            loss = (per_tok * m).sum() / m.sum().clamp(min=1.0)
         return logits, loss
 
     @torch.no_grad()
     def generate(self, idx, max_new_tokens, temperature=0.8, top_k=40, top_p=1.0,
-                 repetition_penalty=1.0):
+                 repetition_penalty=1.0, stop_ids=()):
+        """Sample up to max_new_tokens; stop early (without appending) on any of stop_ids."""
         for _ in range(max_new_tokens):
             ctx = idx[:, -self.cfg.block_size:]          # sliding window
             logits = self(ctx)[0][:, -1, :].clone()
             nxt = sample_next(logits[0], ctx[0], temperature, top_k, top_p, repetition_penalty)
+            if int(nxt) in stop_ids:
+                break
             idx = torch.cat([idx, nxt.view(1, 1)], dim=1)
         return idx
 

@@ -1,36 +1,95 @@
 # mini-gpt: a small GPT trained from scratch
 
 A small transformer language model in PyTorch, with a hand-written BPE tokenizer,
-trained from scratch on Python code and writing about Python, and runnable
-entirely in the browser.
+trained from scratch and runnable entirely in the browser.
 
-The website runs **v3_plus**: the 15.8M-parameter v3 model trained longer on 36 MB
-of Python code and documentation on a free Colab T4 GPU, reaching validation loss
-2.502 (perplexity 12.2). Training instructions are in [`colab_setup.md`](colab_setup.md).
+## v5 Chat (this branch)
 
-**Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
+**v5 Chat (35M Everyday Chatbot)** is a general-purpose conversational model.
+Unlike v1-v4, which learned Python code, v5 is trained from scratch on everyday
+English and multi-turn dialogue, then fine-tuned to chat:
 
-The web demo runs the trained model in plain JavaScript, with no server. Type a
-prompt and watch it write one token at a time, then click any token to see:
-- the next-token probabilities, before and after repetition penalty,
-  temperature, top-k and top-p, with labels on the tokens each setting changed
-- what each of the 64 attention heads (8 layers x 8 heads) looked at when it
-  chose that token
-- how your prompt was split into BPE tokens, live as you type
-- which tokens have slid out of the 512-token context window on long runs
+| | v5 Chat |
+|---|---|
+| Parameters | 35.6M |
+| Layers / heads / width | 10 / 8 / 512 |
+| SwiGLU hidden size | 1,360 |
+| Context | 1,024 tokens (RoPE, slides in the browser) |
+| Vocabulary | 8,288 (8,192 BPE merges); `<\|user\|>`, `<\|assistant\|>`, `<\|endoftext\|>` are single tokens |
+| Pre-training text | 110.9 MB, 29.5M tokens: Simple English Wikipedia, Cosmopedia stories and explanations, SODA everyday dialogues |
+| Chat fine-tuning | 13,931 conversations (3M tokens), loss on assistant replies only |
+| Browser weights (int8) | about 36 MB: `web/model_v5_chat.bin` + `web/model_v5_chat.json` |
+
+Only v5 Chat is exported and published. The page opens in a chat-bubble view
+with starter prompts ("Hi! What can we talk about?", "How do rainbows form?",
+"Give me 3 fun weekend ideas") and a full-width banner with the model's facts;
+the **Token inspector** tab keeps the step-by-step view of how each token is
+chosen (next-token odds, attention heads, tokenization).
+
+The whole recipe, with the exact commands, is in [`colab_setup.md`](colab_setup.md):
+
+```bash
+python prepare_data.py --download            # pre-training corpus -> data/ (~110 MB, SHA-256 verified)
+python prepare_chat_sft.py --download        # chat SFT data -> data_chat/
+python train.py --out_dir checkpoints --short_frac 0 --batch_size 16 --iters 10000 \
+    --warmup 500 --lr 6e-4 --min_lr 6e-5 --eval_every 250                     # pre-train (GPU)
+python train.py --finetune --init_from checkpoints/model.pt --data_dir data_chat \
+    --out_dir checkpoints_chat --batch_size 16 --iters 1000 --warmup 50 \
+    --lr 2e-4 --min_lr 2e-5 --dropout 0.1 --eval_every 50 --patience 6       # chat SFT
+python export_web.py --prefix model_v5_chat --out_dir checkpoints_chat --data_dir data_chat
+python tests/make_ref.py tests/ref.json --web web --prefix model_v5_chat
+node tests/parity.mjs tests/ref.json web model_v5_chat
+python generate.py --chat --out_dir checkpoints_chat          # chat in the terminal
+```
+
+Both datasets are deterministic: every source file is pinned to a Hugging Face
+dataset commit and checked against its SHA-256, and the scripts verify their
+outputs (`train.txt 1323c6fbae5a5e5a`, `val.txt cd12530c9baa0cdc` for
+pre-training; `train.txt f219a19a017f50fd`, `val.txt 2fd0ab6b7e006093` for chat).
+Licences: CC-BY-SA 3.0 / GFDL (Wikipedia), CC-BY-SA 3.0 (Dolly), CC-BY-4.0
+(SODA), Apache-2.0 (Cosmopedia, OpenAssistant, everyday conversations), plus
+36 hand-written conversations; attribution is in
+[`THIRD_PARTY_NOTICES_V5.md`](THIRD_PARTY_NOTICES_V5.md).
+
+Chat format, as fed to the model (one stream; the whole conversation stays in
+the 1,024-token window until it slides):
+
+```
+<|user|>
+How do rainbows form?
+<|assistant|>
+A rainbow forms when sunlight shines through raindrops. ...
+<|user|>
+Why is it curved?
+<|assistant|>
+...
+<|endoftext|>
+```
+
+The JavaScript engine matches PyTorch on the full 35.6M v5 architecture to within
+1.0e-5 on the logits (tested on a 900-token prompt), including the tokenizer's
+Unicode folding (curly quotes, dashes and accents become ASCII) and the chat
+markers. In Node it generates about 10 tokens per second on one CPU core.
+
+---
+
+The sections below describe the earlier Python-code models (v1-v3). On this
+branch the v3 data builder lives in `legacy/prepare_data_v3.py`.
 
 ## What's inside
 
 | File | What it does |
 |---|---|
-| `prepare_data.py` | Downloads 42 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~36 MB, de-duplicated, half code and half prose |
-| `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
-| `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
-| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; float16 mixed precision on CUDA, bfloat16 on TPU |
+| `prepare_data.py` | v5: downloads 3 pinned, permissively licensed datasets and builds `data/train.txt` / `data/val.txt` (~110 MB of everyday English, no code) |
+| `prepare_chat_sft.py` | v5: builds the multi-turn chat fine-tuning data `data_chat/train.txt` / `val.txt` |
+| `legacy/prepare_data_v3.py` | v3: the 36 MB Python code + prose corpus |
+| `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (v5: 8,192 merges, vocab 8,288, chat markers as single tokens) |
+| `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings (v5: 1,024-token context) |
+| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`, `--finetune` (chat SFT with the loss on replies only); float16 mixed precision on CUDA, bfloat16 on TPU |
 | `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
-| `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty |
-| `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
-| `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript |
+| `generate.py` | Prompt the model from the command line (`--chat` for multi-turn chat), with temperature / top-k / top-p / repetition penalty |
+| `export_web.py` | Quantises the checkpoint to int8 and checks the quality loss; `--prefix model_v5_chat` writes `web/model_v5_chat.json` + `.bin` |
+| `index.html`, `web/` | The in-browser demo (chat view + token inspector); `web/gpt.js` is the model re-implemented in JavaScript |
 | `tests/` | JavaScript vs PyTorch parity check, sliding-window test, preset-prompt benchmark |
 | `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
 | `legacy/rnn_numpy.py` | The original character-level NumPy RNN |
@@ -62,12 +121,12 @@ python generate.py "The goal of this proposal is" -t 0.6 -p 0.9     # essay, coo
 python generate.py -i                                               # interactive
 ```
 
-## Rebuild from scratch
+## Rebuild v3 from scratch
 
 ```bash
-python prepare_data.py --download   # ~1 minute: fetch pinned sources, build data/ (~36 MB)
-python train.py                     # saves checkpoints/model.pt + tokenizer.json (use a GPU for v3)
-python export_web.py                # updates the web demo
+python legacy/prepare_data_v3.py --download   # ~1 minute: fetch pinned sources, build data/ (~36 MB)
+python train.py --n_layer 8 --n_head 8 --n_embd 384 --mlp_hidden 1024 --merges 4096 --block_size 512
+python export_web.py                          # web/model.json + model.bin
 ```
 
 The training data is built rather than stored in git. Every source is pinned to
