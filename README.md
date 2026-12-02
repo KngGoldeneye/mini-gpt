@@ -27,7 +27,7 @@ the default:
 | v3 Pro — 15.8M Python Q&A | `web/model_v3_pro.*` | live, val loss 1.432, perplexity 4.19 |
 | v3 Pro Max — 15.8M Enhanced Q&A | `web/model_v3_pro_max.*` | coming soon (v3 Pro + miniGPT Studio data via `prepare_sft.py --extra_dir`) |
 | v4 — 35.6M Python Logic | `web/model_v4.*` | coming soon (trained from the `v4` branch) |
-| v5 Chat — 35.6M Everyday Chatbot | `web/model_v5_chat.*` | coming soon (trained from the `v5` branch) |
+| v5 Chat — 35.6M Everyday Chatbot | `web/model_v5_chat.*` | live, step 1,000 (best checkpoint), chat validation loss 2.824 (perplexity 16.84) on assistant replies |
 | v3, v2, v1 | `web/model_v3.*`, `web/model_v2.*`, `web/model_v1.*` | earlier models |
 
 A model is listed as "coming soon" until its `.json` and `.bin` are uploaded to
@@ -296,6 +296,27 @@ not comparable with v3_plus's 12.2 on raw pre-training text. The model learned t
 shape of an answer (restate the API, explain it, show code, stop at
 `<|endoftext|>`), not new knowledge: it often names the right module but the wrong
 function, so check its answers.
+
+### v5 Chat (live)
+
+A 35.6M-parameter model (10 layers, 8 heads, d_model 512, 1,024-token context)
+pre-trained from scratch on 110.9 MB of general English (Simple English Wikipedia,
+Cosmopedia and SODA dialogues), then fine-tuned on 13,931 chat conversations
+(OpenAssistant 2, Dolly, everyday conversations and hand-written examples) with the
+loss counted on assistant replies only. The best checkpoint is **step 1,000**
+(learning rate 1e-4, constant, early stopping after five evaluations without
+improvement). Validation loss on assistant replies is **2.824 (perplexity 16.84)**.
+
+The browser weights are int8. The export check on up to 32 windows of raw
+validation text gives perplexity 21.13 in float32 and 21.11 after quantising,
+with the same top prediction 99.2% of the time. That perplexity is on raw text
+windows, so it is not comparable with the 16.84 above, which is on assistant
+replies only. The JavaScript engine matches PyTorch to 1.3e-5 on the logits.
+
+It is a small model: it sounds like a friendly chat reply but often gets facts
+wrong (it has said the capital of Australia is Sydney), writes poor code and drifts
+off topic in long answers. Double-check anything important. A larger, cleaner chat
+dataset and a decaying learning rate are the next steps.
 
 ### v2 and v1 (first CPU runs)
 
