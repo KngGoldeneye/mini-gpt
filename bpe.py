@@ -58,7 +58,11 @@ class BPETokenizer:
 
     # ---------- training ----------
     @classmethod
-    def train(cls, text, num_merges=4096, verbose=True):
+    def train(cls, text, num_merges=4096, verbose=True, specials=()):
+        """Learn merges from text. `specials` (e.g. chat markers found in the data) are
+        left out of the merge statistics and added as single tokens after the merges."""
+        for s in specials:
+            text = text.replace(s, "\n")
         chunks = Counter(PATTERN.findall(normalize(text)))
         words = [list(w) for w in chunks]          # each chunk as a list of tokens
         freqs = list(chunks.values())
@@ -100,7 +104,7 @@ class BPETokenizer:
             del where[best]
             if verbose and (n + 1) % 200 == 0:
                 print(f"  merge {n + 1}: {new_tok!r} (freq {count})")
-        return cls(merges)
+        return cls(merges, specials)
 
     # ---------- encode / decode ----------
     def _encode_chunk(self, chunk):
@@ -133,14 +137,16 @@ class BPETokenizer:
 
     # ---------- persistence ----------
     def save(self, path):
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump({"type": "bpe", "base_chars": BASE_CHARS, "merges": self.merges,
                        "specials": self.specials}, f)
 
     @classmethod
     def load(cls, path):
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             d = json.load(f)
+        if not isinstance(d, dict) or "merges" not in d or d.get("base_chars", BASE_CHARS) != BASE_CHARS:
+            raise ValueError(f"{path} is not a mini-gpt BPE tokenizer.json")
         return cls(d["merges"], d.get("specials"))
 
 

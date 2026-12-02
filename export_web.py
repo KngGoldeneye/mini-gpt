@@ -23,6 +23,7 @@ import argparse, json, math, os
 import numpy as np
 import torch
 import runtime
+from custom_data import read_text
 from model import GPT, GPTConfig
 
 WEB = os.path.join(runtime.REPO, "web")
@@ -75,8 +76,11 @@ def compare(ck, deq, tok_path, val_path):
     qm = GPT(cfg); sd = dict(ck["model"]); sd.update(deq); sd["head.weight"] = deq["tok_emb.weight"]
     qm.load_state_dict(sd); qm.eval()
     tok = BPETokenizer.load(tok_path)
-    ids = torch.tensor(tok.encode(open(val_path).read())[: cfg.block_size * 32 + 1])
-    x = ids[:-1].view(-1, cfg.block_size)[:32]; y = ids[1:].view(-1, cfg.block_size)[:32]
+    ids = torch.tensor(tok.encode(read_text(val_path))[: cfg.block_size * 32 + 1])
+    n = (len(ids) - 1) // cfg.block_size * cfg.block_size    # whole windows only (small val.txt files)
+    if n == 0:
+        return None
+    x = ids[:n].view(-1, cfg.block_size)[:32]; y = ids[1:n + 1].view(-1, cfg.block_size)[:32]
     lr, l_ref = ref(x, y); lq, l_q = qm(x, y)
     agree = (lr.argmax(-1) == lq.argmax(-1)).float().mean().item()
     return l_ref.item(), l_q.item(), agree
@@ -100,13 +104,16 @@ if __name__ == "__main__":
     os.makedirs(WEB, exist_ok=True)
     ck = torch.load(ckpt, map_location="cpu")
     tensors, blob, deq = export(ck)
-    tok = json.load(open(tok_path))
+    tok = json.load(open(tok_path, encoding="utf-8"))
     specials = tok.get("specials") or []
     n = sum(v.numel() for k, v in ck["model"].items() if k != "head.weight")
     meta = {"format": 2, "config": ck["config"], "step": ck["step"], "val_loss": ck["val_loss"],
             "params": n, "bin_bytes": len(blob), "tensors": tensors,
             "tokenizer": {"base_chars": tok["base_chars"], "merges": tok["merges"], "specials": specials}}
-    if "<|endoftext|>" in specials:            # fine-tuned Q&A model: how to prompt it
+    if "<|user|>" in specials:                 # chat model (e.g. a miniGPT Studio chat dataset)
+        meta["prompt_format"] = {"template": "<|user|>\n{prompt}\n<|assistant|>\n",
+                                 "stop": ["<|user|>", "<|assistant|>"], "eos": "<|endoftext|>"}
+    elif "<|endoftext|>" in specials:          # fine-tuned Q&A model: how to prompt it
         meta["prompt_format"] = {"template": "### Question:\n{prompt}\n\n### Answer:\n",
                                  "stop": ["### Question:"], "eos": "<|endoftext|>"}
     if ck["config"]["vocab_size"] != len(tok["base_chars"]) + len(tok["merges"]) + len(specials):
@@ -116,7 +123,8 @@ if __name__ == "__main__":
     open(bin_path, "wb").write(blob)
     print(f"exported {n:,} weights from step {ck['step']} -> {bin_path} {len(blob) / 1e6:.2f} MB "
           f"(float32 would be {n * 4 / 1e6:.1f} MB) + {os.path.basename(json_path)}")
-    if os.path.exists(val_path):
-        a, b, agree = compare(ck, deq, tok_path, val_path)
+    res = compare(ck, deq, tok_path, val_path) if os.path.exists(val_path) else None
+    if res:
+        a, b, agree = res
         print(f"quantisation check on 16K validation tokens: loss float32 {a:.4f} (ppl {math.exp(a):.2f}) "
               f"-> int8 {b:.4f} (ppl {math.exp(b):.2f}); same top-1 prediction {agree * 100:.1f}% of the time")
