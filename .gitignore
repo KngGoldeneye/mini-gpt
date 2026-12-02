@@ -12,3 +12,7 @@ checkpoints/.tmp-*
 data/manifest.json
 data/train.txt
 data/val.txt
+
+# fine-tuning (v3 Pro)
+data_sft/
+checkpoints_pro/

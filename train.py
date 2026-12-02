@@ -7,6 +7,14 @@ Defaults are the v3 model (8 layers, 8 heads, d_model 384, 4,096 BPE merges, ~15
   python train.py --reuse_tokenizer --resume     # continue after an interruption
   python train.py --out_dir /content/drive/MyDrive/tiny_model   # e.g. Google Colab
 
+Supervised fine-tuning (v3 Pro): start from a trained checkpoint instead of random weights.
+  python prepare_sft.py                          # -> data_sft/train.txt, data_sft/val.txt
+  python train.py --finetune /path/to/v3_plus/model.pt --data_dir data_sft --out_dir checkpoints_pro
+--finetune loads the weights and the tokenizer.json next to them (or --tokenizer), adds
+the <|endoftext|> token (one new embedding row, initialised to the mean embedding), keeps
+the checkpoint's architecture, and starts from step 0 with a fresh optimizer. Its defaults
+are gentler: --lr 1e-4 --min_lr 1e-5 --iters 1500 --warmup 100 --dropout 0.1, full context.
+
 Paths and device come from runtime.py: --data_dir / MINI_GPT_DATA_DIR,
 --out_dir / MINI_GPT_OUT_DIR, --device / MINI_GPT_DEVICE (auto = cuda > tpu > mps > cpu).
 Mixed precision: float16 + gradient scaling on CUDA; bfloat16 on TPU, through
@@ -24,7 +32,7 @@ Files are saved atomically (temp file + rename), so a cut-off write can't corrup
 import argparse, contextlib, math, os, time
 import torch
 import runtime
-from bpe import BPETokenizer
+from bpe import BPETokenizer, EOS
 from model import GPT, GPTConfig, checkpoint_dict
 
 p = argparse.ArgumentParser()
@@ -33,19 +41,24 @@ p.add_argument("--out_dir", default=None, help="folder for checkpoints, tokenize
 p.add_argument("--device", default=None, help="auto (default), cuda, tpu, mps or cpu")
 p.add_argument("--amp", choices=["auto", "on", "off"], default="auto",
                help="mixed precision: float16 on CUDA, bfloat16 on TPU; auto = on for CUDA and TPU")
-p.add_argument("--iters", type=int, default=1600)
+# defaults marked "pre/ft" differ between pre-training and --finetune (see FT_DEFAULTS)
+p.add_argument("--iters", type=int, default=None, help="pre/ft: 1600 / 1500")
 p.add_argument("--batch_size", type=int, default=16)
-p.add_argument("--block_size", type=int, default=512)
-p.add_argument("--lr", type=float, default=1e-3)
-p.add_argument("--min_lr", type=float, default=1e-4)
-p.add_argument("--warmup", type=int, default=150)
+p.add_argument("--block_size", type=int, default=512, help="context length (--finetune keeps the checkpoint's)")
+p.add_argument("--lr", type=float, default=None, help="pre/ft: 1e-3 / 1e-4")
+p.add_argument("--min_lr", type=float, default=None, help="pre/ft: 1e-4 / 1e-5")
+p.add_argument("--warmup", type=int, default=None, help="pre/ft: 150 / 100")
 p.add_argument("--weight_decay", type=float, default=0.1)
 p.add_argument("--grad_clip", type=float, default=1.0)
-p.add_argument("--dropout", type=float, default=0.15)
+p.add_argument("--dropout", type=float, default=None, help="pre/ft: 0.15 / 0.1")
 p.add_argument("--short_block", type=int, default=256,
                help="train at this shorter context first (faster on CPU), then switch to --block_size")
-p.add_argument("--short_frac", type=float, default=0.7,
-               help="fraction of steps at --short_block; 0 trains at full context throughout")
+p.add_argument("--short_frac", type=float, default=None,
+               help="fraction of steps at --short_block; 0 trains at full context throughout (pre/ft: 0.7 / 0)")
+p.add_argument("--finetune", default=None, metavar="CKPT",
+               help="supervised fine-tuning: start from this checkpoint (a model.pt, or the folder holding it)")
+p.add_argument("--tokenizer", default=None,
+               help="with --finetune: the base tokenizer.json (default: the one next to the checkpoint)")
 p.add_argument("--n_layer", type=int, default=8)
 p.add_argument("--n_head", type=int, default=8)
 p.add_argument("--n_embd", type=int, default=384)
@@ -61,6 +74,11 @@ p.add_argument("--resume", action="store_true",
                help="continue from last.pt (or model.pt) in the output directory on the same schedule")
 p.add_argument("--rewarm", type=int, default=50, help="LR re-warmup steps when resuming without optimizer state")
 args = p.parse_args()
+PRE_DEFAULTS = dict(iters=1600, lr=1e-3, min_lr=1e-4, warmup=150, dropout=0.15, short_frac=0.7)
+FT_DEFAULTS = dict(iters=1500, lr=1e-4, min_lr=1e-5, warmup=100, dropout=0.1, short_frac=0.0)
+for k, v in (FT_DEFAULTS if args.finetune else PRE_DEFAULTS).items():
+    if getattr(args, k) is None:
+        setattr(args, k, v)
 save_every = args.save_every or args.eval_every
 
 # ---------- environment ----------
@@ -89,11 +107,29 @@ precision = f" + {'bfloat16' if amp_dtype == torch.bfloat16 else 'float16'} mixe
 print(f"device: {runtime.describe(dev)}{precision}")
 print(f"data: {DATA}\noutput: {OUT}")
 
+# ---------- base checkpoint for --finetune ----------
+base_ck = None
+if args.finetune:
+    ft = os.path.expanduser(args.finetune)
+    ft_ckpt = os.path.join(ft, "model.pt") if os.path.isdir(ft) else ft
+    ft_tok = args.tokenizer or os.path.join(os.path.dirname(os.path.abspath(ft_ckpt)), "tokenizer.json")
+    for f in (ft_ckpt, ft_tok):
+        if not os.path.exists(f):
+            raise SystemExit(f"--finetune: {f} not found")
+    base_ck = torch.load(ft_ckpt, map_location="cpu")
+    args.block_size = base_ck["config"]["block_size"]
+    print(f"fine-tuning from {ft_ckpt} (step {base_ck['step']}, val loss {base_ck['val_loss']:.3f})")
+
 # ---------- tokenizer + data ----------
 train_text = open(os.path.join(DATA, "train.txt")).read()
 val_text = open(os.path.join(DATA, "val.txt")).read()
 if (args.reuse_tokenizer or args.resume) and os.path.exists(path("tokenizer.json")):
     tok = BPETokenizer.load(path("tokenizer.json"))
+elif args.finetune:
+    tok = BPETokenizer.load(ft_tok)                # the base model's merges, unchanged
+    tok.add_special(EOS)                           # + <|endoftext|> to end each answer
+    tok.save(path("tokenizer.json"))
+    print(f"tokenizer: {len(tok.merges)} merges from {ft_tok} + {EOS} (id {tok.eos_id})")
 else:
     t0 = time.time()
     tok = BPETokenizer.train(train_text, args.merges, verbose=False)   # train split only
@@ -101,12 +137,16 @@ else:
     print(f"tokenizer: {args.merges} merges in {time.time() - t0:.0f}s")
 train_ids = torch.tensor(tok.encode(train_text), dtype=torch.long)
 val_ids = torch.tensor(tok.encode(val_text), dtype=torch.long)
+if args.finetune and tok.eos_id is not None:
+    print(f"examples: train {train_text.count(EOS):,} | val {val_text.count(EOS):,}")
 print(f"vocab {len(tok)} | train {len(train_ids):,} tokens ({len(train_text) / len(train_ids):.2f} chars/token)"
       f" | val {len(val_ids):,} tokens")
 
 B, T = args.batch_size, args.block_size
 # fixed, evenly spaced validation windows: the same text is scored at every eval
-n_win = min(args.eval_windows, (len(val_ids) - 1) // T)
+n_win = min(args.eval_windows, (len(val_ids) - 2) // T)
+if n_win < 1:
+    raise SystemExit(f"val.txt is only {len(val_ids)} tokens; it needs more than the {T}-token context")
 val_starts = torch.linspace(0, len(val_ids) - T - 2, n_win).long().tolist()
 
 
@@ -141,9 +181,23 @@ def evaluate(model):
 
 
 # ---------- model ----------
-cfg = GPTConfig(vocab_size=len(tok), block_size=T, n_layer=args.n_layer, n_head=args.n_head,
-                n_embd=args.n_embd, mlp_hidden=args.mlp_hidden, dropout=args.dropout)
-raw_model = GPT(cfg).to(dev)          # checkpoints always come from the uncompiled module
+if base_ck is not None:                 # architecture comes from the base checkpoint
+    cfg = GPTConfig(**{**base_ck["config"], "vocab_size": len(tok), "dropout": args.dropout})
+    args.n_layer, args.n_head, args.n_embd, args.mlp_hidden = cfg.n_layer, cfg.n_head, cfg.n_embd, cfg.mlp_hidden
+else:
+    cfg = GPTConfig(vocab_size=len(tok), block_size=T, n_layer=args.n_layer, n_head=args.n_head,
+                    n_embd=args.n_embd, mlp_hidden=args.mlp_hidden, dropout=args.dropout)
+raw_model = GPT(cfg)
+if base_ck is not None:
+    sd = dict(base_ck["model"])
+    emb = sd["tok_emb.weight"]
+    if emb.shape[0] < cfg.vocab_size:       # new special-token rows start at the mean embedding
+        extra = emb.mean(0, keepdim=True).expand(cfg.vocab_size - emb.shape[0], -1)
+        emb = torch.cat([emb, extra])
+        print(f"embedding: {base_ck['config']['vocab_size']} -> {cfg.vocab_size} rows (new rows = mean embedding)")
+    sd["tok_emb.weight"] = sd["head.weight"] = emb
+    raw_model.load_state_dict(sd)
+raw_model = raw_model.to(dev)          # checkpoints always come from the uncompiled module
 opt = raw_model.configure_optimizer(args.lr, args.weight_decay)
 model = raw_model
 start_it, best, bad, rewarm_until, from_last = 0, float("inf"), 0, 0, False

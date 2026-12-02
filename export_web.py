@@ -3,11 +3,18 @@ Export the trained checkpoint + tokenizer for the in-browser demo (index.html).
 
   python export_web.py            # reads checkpoints/, writes web/model.json + web/model.bin
   python export_web.py --out_dir /content/drive/MyDrive/tiny_model   # e.g. after training on Colab
+  python export_web.py --out_dir checkpoints_pro --data_dir data_sft --prefix model_v3_pro
+                                  # a fine-tuned model -> web/model_v3_pro.json + .bin
+
+--prefix names the output files (default "model", the base model the page loads
+first). The web page's model selector (web/models.js) lists which prefix holds
+which model.
 
 Weight matrices are quantised to int8 with one float32 scale per output row
 ("per-channel"): w ~= q * scale, where scale = max|row| / 127. That is 4x smaller
 than float32. The tiny RMSNorm gain vectors stay float32. web/model.json holds
-the config, the tokenizer merges and where each tensor sits in model.bin.
+the config, the tokenizer merges (plus any special tokens such as <|endoftext|>),
+the Q&A prompt format for fine-tuned models, and where each tensor sits in model.bin.
 
 It also reports how much quantisation changes the model (validation loss and
 how often the top next-token prediction stays the same).
@@ -82,6 +89,8 @@ if __name__ == "__main__":
     ap.add_argument("--out_dir", default=None, help="training output folder (default: checkpoints)")
     ap.add_argument("--data_dir", default=None, help="folder with val.txt for the quality check (default: data)")
     ap.add_argument("--web_dir", default=None, help="where to write model.json + model.bin (default: web/)")
+    ap.add_argument("--prefix", default="model",
+                    help="output file name: <prefix>.json + <prefix>.bin (default: model)")
     a = ap.parse_args()
     d = runtime.out_dir(a.out_dir, create=False)
     ckpt = a.ckpt or os.path.join(d, "model.pt")
@@ -92,14 +101,21 @@ if __name__ == "__main__":
     ck = torch.load(ckpt, map_location="cpu")
     tensors, blob, deq = export(ck)
     tok = json.load(open(tok_path))
-    meta = {"format": 2, "config": ck["config"], "step": ck["step"], "val_loss": ck["val_loss"],
-            "tensors": tensors,
-            "tokenizer": {"base_chars": tok["base_chars"], "merges": tok["merges"]}}
-    json.dump(meta, open(os.path.join(WEB, "model.json"), "w"))
-    open(os.path.join(WEB, "model.bin"), "wb").write(blob)
+    specials = tok.get("specials") or []
     n = sum(v.numel() for k, v in ck["model"].items() if k != "head.weight")
-    print(f"exported {n:,} weights from step {ck['step']} -> {os.path.join(WEB, 'model.bin')} {len(blob) / 1e6:.2f} MB "
-          f"(float32 would be {n * 4 / 1e6:.1f} MB)")
+    meta = {"format": 2, "config": ck["config"], "step": ck["step"], "val_loss": ck["val_loss"],
+            "params": n, "bin_bytes": len(blob), "tensors": tensors,
+            "tokenizer": {"base_chars": tok["base_chars"], "merges": tok["merges"], "specials": specials}}
+    if "<|endoftext|>" in specials:            # fine-tuned Q&A model: how to prompt it
+        meta["prompt_format"] = {"template": "### Question:\n{prompt}\n\n### Answer:\n",
+                                 "stop": ["### Question:"], "eos": "<|endoftext|>"}
+    if ck["config"]["vocab_size"] != len(tok["base_chars"]) + len(tok["merges"]) + len(specials):
+        raise SystemExit(f"{tok_path} doesn't match the checkpoint's vocabulary ({ck['config']['vocab_size']} tokens)")
+    json_path, bin_path = (os.path.join(WEB, a.prefix + ext) for ext in (".json", ".bin"))
+    json.dump(meta, open(json_path, "w"))
+    open(bin_path, "wb").write(blob)
+    print(f"exported {n:,} weights from step {ck['step']} -> {bin_path} {len(blob) / 1e6:.2f} MB "
+          f"(float32 would be {n * 4 / 1e6:.1f} MB) + {os.path.basename(json_path)}")
     if os.path.exists(val_path):
         a, b, agree = compare(ck, deq, tok_path, val_path)
         print(f"quantisation check on 16K validation tokens: loss float32 {a:.4f} (ppl {math.exp(a):.2f}) "

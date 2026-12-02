@@ -1,7 +1,15 @@
 import { GPT, sample } from "./gpt.js";
+import { MODELS, DEFAULT_MODEL } from "./models.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
+  modelSelect: $("model-select"), badge: $("model-badge"), loadNote: $("load-note"),
+  lede: $("lede"), presets: $("presets"), qaMode: $("qa-mode"), qaWrap: $("qa-wrap"), qaPreview: $("qa-preview"),
+  card: {
+    name: $("card-name"), kind: $("card-kind"), arch: $("card-arch"), params: $("card-params"),
+    vocab: $("card-vocab"), val: $("card-val"), size: $("card-size"), data: $("card-data"), train: $("card-train"),
+  },
+  learnSft: $("learn-sft"), learnSize: $("learn-size"), learnMistakes: $("learn-mistakes"),
   stats: $("stats"), prompt: $("prompt"), chips: $("prompt-chips"), tokSummary: $("tok-summary"),
   temp: $("temp"), topk: $("topk"), topp: $("topp"), rep: $("rep"), len: $("len"),
   tempOut: $("temp-out"), topkOut: $("topk-out"), toppOut: $("topp-out"), repOut: $("rep-out"), lenOut: $("len-out"),
@@ -13,8 +21,14 @@ const els = {
 const TOP_N = 12;            // rows shown in the probability chart
 const KEEP_ATTENTION = 400;  // keep attention maps for the most recent tokens only (64 heads x 512 each for v3)
 const DELAY = { slow: 650, normal: 60, fast: 0 };
+const DOC_SEP = "\n\n\n";   // documents were separated by two blank lines in the pre-training data
+const CACHE_MODELS = 2;       // loaded models kept in memory, so switching back is instant
 
 let model, tok;
+let current = null;           // registry entry (web/models.js) of the loaded model
+let format = null;            // Q&A prompt format {template, stop, eos}, or null for raw completion models
+const available = new Map();  // model id -> true if its files are on the server
+const loaded = new Map();     // model id -> GPT (least recently used first)
 const S = {
   ids: [],          // every token so far, prompt first
   promptLen: 0,
@@ -28,6 +42,7 @@ const S = {
   goneUpTo: 0,      // tokens before this index have slid out of the window
   checkFrom: 0,
   docEnded: false,
+  onIdle: null,     // resolves a pending stopRunning()
 };
 
 // ---------------------------------------------------------------- helpers
@@ -61,9 +76,26 @@ function setStage(n) {
 }
 function status(msg) { els.status.textContent = msg; }
 
+// ---------------------------------------------------------------- prompt format
+const qaActive = () => !!format && els.qaWrap.checked;
+// The exact text the model reads: the question wrapped in the fine-tuning template, or the raw prompt.
+function modelInput() {
+  const text = els.prompt.value;
+  return qaActive() ? format.template.replace("{prompt}", text.trim()) : text;
+}
+// Stop strings for the generated text (EOS is handled separately, as a token).
+const stopStrings = () => (format ? format.stop : [DOC_SEP]);
+
+function renderQaPreview() {
+  els.qaPreview.hidden = !qaActive();
+  if (qaActive()) els.qaPreview.textContent = modelInput();
+}
+
 // ---------------------------------------------------------------- prompt tokens (live)
 function renderPromptChips() {
-  const text = els.prompt.value;
+  if (!tok) return;
+  renderQaPreview();
+  const text = modelInput();
   const ids = tok.encode(text);
   els.chips.textContent = "";
   for (const id of ids.slice(0, 400)) {
@@ -75,18 +107,20 @@ function renderPromptChips() {
     c.append(i);
     els.chips.append(c);
   }
-  els.tokSummary.textContent = ids.length
-    ? `Your prompt as tokens: ${text.length} characters became ${ids.length} tokens. The small number is each token's ID in the vocabulary.`
-    : "Your prompt as tokens will appear here.";
+  els.tokSummary.textContent = !ids.length ? "Your prompt as tokens will appear here."
+    : qaActive() ? `What the model reads, as tokens: your question inside the Q&A template, ${text.length} characters, ${ids.length} tokens. The small number is each token's ID in the vocabulary.`
+    : `Your prompt as tokens: ${text.length} characters became ${ids.length} tokens. The small number is each token's ID in the vocabulary.`;
 }
 
 // ---------------------------------------------------------------- stream
 function addTokenSpan(j, fresh) {
   if (j === 0) els.stream.textContent = "";
   const s = document.createElement("span");
-  s.className = "t" + (j < S.promptLen ? " p" : "") + (fresh ? " fresh" : "");
+  const special = S.ids[j] === tok.eosId;
+  s.className = "t" + (j < S.promptLen ? " p" : "") + (fresh ? " fresh" : "") + (special ? " eos" : "");
   s.dataset.j = j;
   s.textContent = tok.vocab[S.ids[j]];
+  if (special) s.title = "End-of-answer token, learned in fine-tuning";
   els.stream.append(s);
   if (fresh) els.stream.scrollTop = els.stream.scrollHeight;
 }
@@ -300,7 +334,7 @@ function renderAttention(r) {
 
 // ---------------------------------------------------------------- generation
 async function prime() {
-  const text = els.prompt.value;
+  const text = modelInput();
   const ids = tok.encode(text);
   if (!ids.length) { status("Type a prompt first."); return false; }
   model.reset();
@@ -338,16 +372,45 @@ async function generateOne(cfg) {
   addTokenSpan(j, true);
   if (speed() === "slow") setStage(6);
   select(j);
+  // A fine-tuned model ends its answer with <|endoftext|>: stop there.
+  if (tok.eosId !== null && rec.chosen === tok.eosId) {
+    S.pending = null;                        // nothing sensible follows; Generate starts a fresh answer
+    status(`The model picked <|endoftext|>, the end-of-answer token it learned in fine-tuning, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate for another answer.`);
+    return false;
+  }
   S.pending = model.step(rec.chosen);        // the KV cache slides once it is full
   markGone(model.windowStart());
-  // Documents in the training data are separated by two blank lines.
-  const written = tok.decode(S.ids.slice(Math.max(S.promptLen, S.checkFrom)));
-  if (/\n\n\n/.test(written)) {
-    status(`The model wrote two blank lines, which is how documents ended in its training data, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate to make it carry on anyway.`);
-    S.docEnded = true;
+  const from = Math.max(S.promptLen, S.checkFrom);
+  const written = tok.decode(S.ids.slice(from));
+  for (const stop of stopStrings()) {
+    const at = written.indexOf(stop);
+    if (at < 0) continue;
+    if (stop === DOC_SEP) {
+      // Documents in the pre-training data are separated by two blank lines.
+      status(`The model wrote two blank lines, which is how documents ended in its training data, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate to make it carry on anyway.`);
+      S.docEnded = true;
+    } else {
+      // The model started a new question: drop that part and stop.
+      trimFrom(from, at);
+      status(`The model began a new "${stop.trim()}" block, so its answer ended there (${S.ids.length - S.promptLen} tokens). Press Generate for another answer.`);
+    }
     return false;
   }
   return true;
+}
+
+// Remove the generated tokens from character `offset` (counted from token `from`) onwards.
+function trimFrom(from, offset) {
+  let acc = 0, cut = S.ids.length;
+  for (let j = from; j < S.ids.length; j++) {
+    acc += tok.vocab[S.ids[j]].length;
+    if (acc > offset) { cut = j; break; }
+  }
+  while (els.stream.children.length > cut) els.stream.lastChild.remove();
+  S.ids.length = cut;
+  S.records.length = cut;
+  S.pending = null;                          // the cache has read the dropped tokens: re-read next time
+  select(Math.max(1, Math.min(S.selected, cut - 1)));
 }
 
 function contextStatus() {
@@ -360,20 +423,30 @@ function contextStatus() {
 
 function setRunning(on) {
   S.running = on;
-  els.go.disabled = on;
-  els.step.disabled = on;
+  els.go.disabled = on || !model;
+  els.step.disabled = on || !model;
   els.stop.disabled = !on;
-  if (!on) setStage(0);
+  if (!on) {
+    setStage(0);
+    if (S.onIdle) { S.onIdle(); S.onIdle = null; }
+  }
+}
+
+function stopRunning() {
+  if (!S.running) return Promise.resolve();
+  S.stopReq = true;
+  return new Promise((r) => { S.onIdle = r; });
 }
 
 async function run(count) {
-  if (S.running) return;
+  if (S.running || !model) return;
   setRunning(true);
   S.stopReq = false;
-  const resumed = S.docEnded && S.primedFor === els.prompt.value;
+  const input = modelInput();
+  const resumed = S.docEnded && S.primedFor === input;
   S.docEnded = false;
   try {
-    if (S.primedFor !== els.prompt.value || !S.pending) {
+    if (S.primedFor !== input || !S.pending) {
       if (!(await prime())) return;
     }
     if (resumed) S.checkFrom = S.ids.length;
@@ -391,14 +464,160 @@ async function run(count) {
   }
 }
 
+// ---------------------------------------------------------------- models: registry, loading, switching
+const fmtInt = (n) => n.toLocaleString("en-US");
+const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+
+function renderPresets(entry) {
+  els.presets.textContent = "";
+  for (const p of entry.presets) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = p.label;
+    b.title = p.prompt;
+    b.addEventListener("click", () => { els.prompt.value = p.prompt; renderPromptChips(); els.prompt.focus(); });
+    els.presets.append(b);
+  }
+}
+
+function applyDefaults(d) {
+  const set = (el, v) => { el.value = v; el.dispatchEvent(new Event("input")); };
+  set(els.temp, d.temperature); set(els.topk, d.topK); set(els.topp, d.topP);
+  set(els.rep, d.repetitionPenalty); set(els.len, d.maxNew);
+}
+
+function fill(name, value) {
+  for (const el of document.querySelectorAll(`[data-fill="${name}"]`)) el.textContent = value;
+}
+
+// Update every model-specific part of the page for `entry`, whose weights are `m`.
+function applyModel(entry, m) {
+  const prev = current;
+  model = m; tok = m.tokenizer; current = entry;
+  format = entry.kind === "qa" ? (m.meta.prompt_format || entry.promptFormat) : null;
+  const meta = m.meta, c = m.cfg, n = m.numParams();
+  const merges = meta.tokenizer.merges.length, specials = meta.tokenizer.specials || [];
+  const ppl = Math.exp(meta.val_loss), bytes = m.binBytes || meta.bin_bytes || 0;
+  const qa = entry.kind === "qa";
+
+  document.title = `mini-gpt ${entry.name}, opened up`;
+  els.lede.textContent = entry.tagline;
+  els.stats.textContent = `${(n / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${fmtInt(tok.vocab.length)}-token vocabulary and a ${c.block_size}-token context window that slides for longer text. ${qa ? "Fine-tuned" : "Trained"} for ${fmtInt(meta.step)} steps; validation perplexity ${ppl.toFixed(1)}.`;
+
+  els.card.name.textContent = entry.label;
+  els.card.kind.textContent = qa ? "Q&A assistant" : entry.id === "v2" ? "legacy base model" : "base model";
+  els.card.kind.className = "kind" + (qa ? " qa" : "");
+  els.card.arch.textContent = `${c.n_layer} layers × ${c.n_head} heads, width ${c.n_embd}, SwiGLU ${fmtInt(c.mlp_hidden)}, ${c.block_size}-token context (RoPE, RMSNorm)`;
+  els.card.params.textContent = `${(n / 1e6).toFixed(2)}M (${fmtInt(n)})`;
+  els.card.vocab.textContent = `${fmtInt(tok.vocab.length)} BPE tokens: ${meta.tokenizer.base_chars.length} characters + ${fmtInt(merges)} merges` +
+    (specials.length ? ` + ${specials.join(", ")}` : "");
+  els.card.val.textContent = `loss ${meta.val_loss.toFixed(3)} · perplexity ${ppl.toFixed(2)} at step ${fmtInt(meta.step)}, ${entry.valNote}`;
+  els.card.size.textContent = bytes ? `${mb(bytes)} of int8 weights (float32 would be ${mb(n * 4)})` : "int8 weights";
+  els.card.data.textContent = entry.data;
+  els.card.train.textContent = entry.training;
+
+  fill("n_embd", c.n_embd); fill("n_layer", c.n_layer); fill("block_size", c.block_size);
+  fill("merges", fmtInt(merges)); fill("size", bytes ? mb(bytes) : "int8");
+  const tied = tok.vocab.length * c.n_embd;
+  fill("tied", tied >= 1e6 ? `${(tied / 1e6).toFixed(1)} million` : fmtInt(Math.round(tied / 1e4) * 1e4));
+  els.learnSize.textContent = `This model has about ${(n / 1e6).toFixed(1)} million parameters.`;
+  els.learnMistakes.textContent = entry.mistakes;
+  els.learnSft.hidden = !qa;
+  if (qa) els.learnSft.open = true;
+
+  renderPresets(entry);
+  els.qaMode.hidden = !qa;
+  if (qa) els.qaWrap.checked = true;
+  applyDefaults(entry.defaults);
+  // Swap the prompt for this model's first preset, unless you wrote your own.
+  const untouched = !prev || !els.prompt.value.trim() || prev.presets.some((p) => p.prompt === els.prompt.value);
+  if (untouched) els.prompt.value = entry.presets[0].prompt;
+
+  // Fresh state: the stream, records and attention maps belong to the old model.
+  model.reset();
+  Object.assign(S, { ids: [], promptLen: 0, records: [], pending: null, primedFor: null, selected: -1,
+                     head: "avg", goneUpTo: 0, checkFrom: 0, docEnded: false });
+  els.stream.innerHTML = `<p class="empty">Press Generate to start, or Next token to go one step at a time.</p>`;
+  els.inspGrid.hidden = true;
+  els.inspIntro.textContent = "Click a token in the output to see how it was chosen.";
+  els.heads.textContent = ""; els.attnCtx.textContent = "";
+  renderPromptChips();
+  status(prev && prev !== entry ? `Switched to ${entry.name}. Sampling settings were reset to its defaults.` : "");
+}
+
+async function getModel(entry) {
+  if (loaded.has(entry.id)) {
+    const m = loaded.get(entry.id);
+    loaded.delete(entry.id); loaded.set(entry.id, m);      // most recently used last
+    return m;
+  }
+  const m = await GPT.load("web/", entry.prefix, (f) => {
+    els.loadNote.textContent = `Loading ${entry.name}… ${Math.round(f * 100)}%`;
+  });
+  loaded.set(entry.id, m);
+  while (loaded.size > CACHE_MODELS) loaded.delete(loaded.keys().next().value);
+  return m;
+}
+
+let switching = 0;
+async function switchTo(id) {
+  const entry = MODELS.find((e) => e.id === id && available.get(e.id)) || MODELS.find((e) => e.id === DEFAULT_MODEL);
+  const ticket = ++switching;
+  await stopRunning();
+  els.modelSelect.value = entry.id;
+  els.go.disabled = els.step.disabled = true;
+  els.loadNote.textContent = loaded.has(entry.id) ? "" : `Loading ${entry.name}…`;
+  try {
+    const m = await getModel(entry);
+    if (ticket !== switching) return;                       // another switch started meanwhile
+    applyModel(entry, m);
+    els.loadNote.textContent = "";
+    if (location.hash !== `#model=${entry.id}` && (entry.id !== DEFAULT_MODEL || location.hash))
+      history.replaceState(null, "", `#model=${entry.id}`);
+  } catch (err) {
+    console.error(err);
+    if (ticket !== switching) return;
+    els.loadNote.textContent = `${entry.name} didn't load.`;
+    if (!model) els.stats.textContent = "The model files didn't load. If you opened index.html straight from disk, serve the folder instead (for example: python -m http.server) and open it from there.";
+    if (current) els.modelSelect.value = current.id;
+  } finally {
+    if (ticket === switching) setRunning(false);
+  }
+}
+
+// Which models are on the server? (v3 Pro is "coming soon" until web/model_v3_pro.json exists.)
+async function probe() {
+  await Promise.all(MODELS.map(async (e) => {
+    try {
+      const r = await fetch(`web/${e.prefix}.json`, { method: "HEAD", cache: "no-cache" });
+      available.set(e.id, r.ok);
+    } catch { available.set(e.id, e.id === DEFAULT_MODEL); }
+  }));
+  els.modelSelect.textContent = "";
+  for (const e of MODELS) {
+    const o = document.createElement("option");
+    o.value = e.id;
+    o.disabled = !available.get(e.id);
+    o.textContent = e.label + (o.disabled ? " (coming soon)" : "");
+    els.modelSelect.append(o);
+  }
+  const soon = MODELS.filter((e) => !available.get(e.id));
+  els.badge.hidden = !soon.length;
+  els.badge.textContent = soon.map((e) => `${e.name}: coming soon`).join(" · ");
+  els.badge.title = soon.length ? "Not uploaded yet. Train and export it with the steps in colab_setup.md." : "";
+}
+
 // ---------------------------------------------------------------- wiring
 els.go.addEventListener("click", () => run());
 els.step.addEventListener("click", () => run(1));
 els.stop.addEventListener("click", () => { S.stopReq = true; });
-for (const b of document.querySelectorAll("[data-preset]")) {
-  b.addEventListener("click", () => { els.prompt.value = b.dataset.preset; renderPromptChips(); els.prompt.focus(); });
-}
 els.prompt.addEventListener("input", renderPromptChips);
+els.qaWrap.addEventListener("change", renderPromptChips);
+els.modelSelect.addEventListener("change", () => switchTo(els.modelSelect.value));
+window.addEventListener("hashchange", () => {
+  const id = (location.hash.match(/model=([\w-]+)/) || [])[1];
+  if (id && id !== current?.id) switchTo(id);
+});
 const bindOut = (input, out, fmt) => { const f = () => (out.textContent = fmt(+input.value)); input.addEventListener("input", f); f(); };
 bindOut(els.temp, els.tempOut, (v) => v.toFixed(2));
 bindOut(els.topk, els.topkOut, (v) => (v === 0 ? "off" : v));
@@ -408,15 +627,9 @@ bindOut(els.len, els.lenOut, (v) => v);
 
 // ---------------------------------------------------------------- boot
 (async () => {
-  try {
-    model = await GPT.load("web/");
-    tok = model.tokenizer;
-    const m = model.meta, c = model.cfg;
-    els.stats.textContent = `${(model.numParams() / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${tok.vocab.length.toLocaleString()}-token vocabulary and a ${c.block_size}-token context window that slides for longer text. Trained for ${m.step.toLocaleString()} steps; validation perplexity ${Math.exp(m.val_loss).toFixed(1)}.`;
-    renderPromptChips();
-    els.go.disabled = els.step.disabled = false;
-  } catch (err) {
-    els.stats.textContent = "The model files didn't load. If you opened index.html straight from disk, serve the folder instead (for example: python -m http.server) and open it from there.";
-    console.error(err);
-  }
+  await probe();
+  const want = (location.hash.match(/model=([\w-]+)/) || [])[1] || DEFAULT_MODEL;
+  await switchTo(want);
+  if (want !== current?.id && MODELS.some((e) => e.id === want))
+    status(`${MODELS.find((e) => e.id === want).name} isn't available yet, so ${current?.name ?? "the base model"} is loaded instead.`);
 })();

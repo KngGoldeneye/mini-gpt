@@ -4,23 +4,47 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mini-gpt, opened up</title>
-  <meta name="description" content="A 6-million-parameter language model running in your browser. Type a prompt and watch it pick each token.">
+  <meta name="description" content="Small language models running in your browser: a 15.8M-parameter Python base model and a fine-tuned Python Q&amp;A assistant. Type a prompt and watch them pick each token.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="web/style.css">
 </head>
 <body>
+  <div class="model-bar">
+    <label for="model-select">Model</label>
+    <div class="select-wrap">
+      <select id="model-select" aria-describedby="model-badge">
+        <option value="v3_plus">v3 Plus &mdash; 15.8M Base</option>
+      </select>
+    </div>
+    <span class="badge" id="model-badge" hidden></span>
+    <span class="load-note" id="load-note" role="status" aria-live="polite"></span>
+  </div>
+
   <header class="masthead">
     <h1>mini-gpt, opened up</h1>
-    <p class="lede">A tiny language model running in your browser. Give it the start of some code or an essay, then watch it write one token at a time. Click any token to see what the model was thinking when it chose it.</p>
+    <p class="lede" id="lede">A tiny language model running in your browser. Give it the start of some code or an essay, then watch it write one token at a time. Click any token to see what the model was thinking when it chose it.</p>
     <p class="stats" id="stats">Loading the model&hellip;</p>
   </header>
 
+  <section class="model-card" id="model-card" aria-labelledby="card-h">
+    <h2 id="card-h"><span id="card-name">Model</span> <span class="kind" id="card-kind"></span></h2>
+    <dl class="card-grid">
+      <div><dt>Architecture</dt><dd id="card-arch">&hellip;</dd></div>
+      <div><dt>Parameters</dt><dd id="card-params">&hellip;</dd></div>
+      <div><dt>Tokenizer</dt><dd id="card-vocab">&hellip;</dd></div>
+      <div><dt>Validation</dt><dd id="card-val">&hellip;</dd></div>
+      <div><dt>Download</dt><dd id="card-size">&hellip;</dd></div>
+      <div class="wide"><dt>Training data</dt><dd id="card-data">&hellip;</dd></div>
+      <div class="wide"><dt>Training</dt><dd id="card-train">&hellip;</dd></div>
+    </dl>
+  </section>
+
   <ol class="pipeline" id="pipeline" aria-label="What happens for every new token">
     <li data-stage="1"><b>Split into tokens</b><span>Text becomes a list of subword pieces</span></li>
-    <li data-stage="2"><b>Look up vectors</b><span>Each token becomes a list of 288 numbers</span></li>
-    <li data-stage="3"><b>Attention + MLP, &times;6</b><span>Tokens share information; RoPE marks position</span></li>
+    <li data-stage="2"><b>Look up vectors</b><span>Each token becomes a list of <span data-fill="n_embd">384</span> numbers</span></li>
+    <li data-stage="3"><b>Attention + MLP, &times;<span data-fill="n_layer">8</span></b><span>Tokens share information; RoPE marks position</span></li>
     <li data-stage="4"><b>Score every token</b><span>One score for each of the vocabulary&rsquo;s tokens</span></li>
     <li data-stage="5"><b>Pick one</b><span>Temperature and top-k shape the odds</span></li>
     <li data-stage="6"><b>Append, repeat</b><span>The choice becomes part of the input</span></li>
@@ -29,11 +53,11 @@
   <main class="workbench">
     <section class="controls" aria-labelledby="prompt-h">
       <h2 id="prompt-h">Prompt</h2>
-      <div class="presets" role="group" aria-label="Example prompts">
-        <button type="button" data-preset="def binary_search(arr, target):&#10;    &quot;&quot;&quot;">Code: binary search</button>
-        <button type="button" data-preset="class Stack:&#10;    def __init__(self):&#10;">Code: a stack class</button>
-        <button type="button" data-preset="The main argument for this change is">Essay: an argument</button>
-        <button type="button" data-preset="Rationale&#10;&#10;Python has always">Essay: a rationale</button>
+      <div class="presets" id="presets" role="group" aria-label="Example prompts"></div>
+      <div class="qa-mode" id="qa-mode" hidden>
+        <label class="toggle"><input type="checkbox" id="qa-wrap" checked> Q&amp;A format</label>
+        <small id="qa-explain">Your question is wrapped in the template the model was fine-tuned on, and it stops at <code>&lt;|endoftext|&gt;</code> or <code>### Question:</code>. Untick to send the raw prompt.</small>
+        <pre class="qa-preview" id="qa-preview" aria-label="What the model will read"></pre>
       </div>
       <label class="sr-only" for="prompt">Prompt text</label>
       <textarea id="prompt" spellcheck="false" rows="6">def binary_search(arr, target):
@@ -68,7 +92,7 @@
         <label>
           <span>Length <output id="len-out">200</output> tokens</span>
           <input type="range" id="len" min="10" max="1000" step="10" value="200">
-          <small>Past 512 tokens the context window slides and the oldest text drops out of view.</small>
+          <small>Past <span data-fill="block_size">512</span> tokens the context window slides and the oldest text drops out of view.</small>
         </label>
         <fieldset class="speed">
           <legend>Speed</legend>
@@ -122,7 +146,7 @@
     <div class="learn-cols">
       <details open>
         <summary>Tokens</summary>
-        <p>The model never sees letters. A byte-pair-encoding tokenizer learned 3,000 merges from the training text, so common pieces like <code>&nbsp;return</code>, <code>&nbsp;self</code>, <code>import</code> or a newline plus indentation become a single token. Watch the chips under the prompt change as you type.</p>
+        <p>The model never sees letters. A byte-pair-encoding tokenizer learned <span data-fill="merges">4,096</span> merges from the training text, so common pieces like <code>&nbsp;return</code>, <code>&nbsp;self</code>, <code>import</code> or a newline plus indentation become a single token. Watch the chips under the prompt change as you type.</p>
       </details>
       <details open>
         <summary>Predicting the next token</summary>
@@ -138,21 +162,25 @@
       </details>
       <details>
         <summary>What is inside each layer</summary>
-        <p>Every layer is RMSNorm, then attention, then RMSNorm, then a SwiGLU feed-forward network, with each part's output added back onto its input. RMSNorm keeps the numbers at a steady size. SwiGLU computes two projections of each token and lets one gate the other, a design most modern language models use. The output layer reuses the input embedding table, which saves about 900,000 parameters.</p>
+        <p>Every layer is RMSNorm, then attention, then RMSNorm, then a SwiGLU feed-forward network, with each part's output added back onto its input. RMSNorm keeps the numbers at a steady size. SwiGLU computes two projections of each token and lets one gate the other, a design most modern language models use. The output layer reuses the input embedding table, which saves about <span data-fill="tied">1.6 million</span> parameters.</p>
       </details>
       <details>
         <summary>Why it makes mistakes</summary>
-        <p>This model has about 6 million parameters and read about 6 MB of Python code and writing about Python. Models like Claude are thousands of times bigger and read trillions of words. It learns what code and essays look like, such as indentation, keywords and sentence rhythm, much better than what they mean.</p>
+        <p><span id="learn-size">This model has about 15.8 million parameters.</span> Models like Claude are thousands of times bigger and read trillions of words. <span id="learn-mistakes">It learns what code and essays look like, such as indentation, keywords and sentence rhythm, much better than what they mean.</span></p>
+      </details>
+      <details id="learn-sft" hidden>
+        <summary>Fine-tuning into a Q&amp;A assistant</summary>
+        <p>v3 Pro starts from v3 Plus&rsquo;s weights and keeps training, gently (learning rate 1e-4 instead of 6e-4), on thousands of examples shaped like <code>### Question:</code> &hellip; <code>### Answer:</code> &hellip; <code>&lt;|endoftext|&gt;</code>. That is supervised fine-tuning. One new token, <code>&lt;|endoftext|&gt;</code>, is added to the vocabulary so the model can say &ldquo;I&rsquo;m done&rdquo;; the page stops as soon as it picks it. Turn off Q&amp;A format to see what it does with raw text.</p>
       </details>
       <details>
         <summary>Context window</summary>
-        <p>It can see at most 512 tokens at once. When the text gets longer, the window slides: the oldest token's cached keys and values are dropped, and those tokens fade in the output. Because RoPE only cares about relative distance, the rest of the cache stays valid and nothing has to be recomputed.</p>
+        <p>It can see at most <span data-fill="block_size">512</span> tokens at once. When the text gets longer, the window slides: the oldest token's cached keys and values are dropped, and those tokens fade in the output. Because RoPE only cares about relative distance, the rest of the cache stays valid and nothing has to be recomputed.</p>
       </details>
     </div>
   </section>
 
   <footer class="foot">
-    <p>Trained from scratch with PyTorch, quantised to 8-bit integers (6 MB), then run here in plain JavaScript with no server. Code, data and training script: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
+    <p>Trained with PyTorch, quantised to 8-bit integers (<span data-fill="size">16 MB</span>), then run here in plain JavaScript with no server. Code, data and training script: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
   </footer>
 
   <script type="module" src="web/app.js"></script>

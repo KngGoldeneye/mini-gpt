@@ -10,11 +10,22 @@ of Python code and documentation on a free Colab T4 GPU, reaching validation los
 
 **Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
 
-The web demo runs the trained model in plain JavaScript, with no server. Type a
-prompt and watch it write one token at a time, then click any token to see:
+Next up is **v3 Pro**, v3_plus after supervised fine-tuning (SFT) on about 5,500
+Python question/answer pairs, so it answers "How do I...?" and "Write a Python
+function to..." questions and stops when it's done. `prepare_sft.py` builds the data
+and `train.py --finetune` trains it (see [Fine-tuning: v3 Pro](#fine-tuning-v3-pro)).
+The website's model selector lists it as coming soon until `web/model_v3_pro.bin`
+is uploaded.
+
+The web demo runs the trained model in plain JavaScript, with no server. A model
+selector at the top switches between v3 Plus (base), v3 Pro (Python Q&A) and v2
+(legacy) without reloading: the description, model card (architecture, parameters,
+vocabulary, training data and steps, validation loss, download size), preset
+prompts, sampling defaults, prompt format and attention grid all follow the selected
+model. Type a prompt and watch it write one token at a time, then click any token to see:
 - the next-token probabilities, before and after repetition penalty,
   temperature, top-k and top-p, with labels on the tokens each setting changed
-- what each of the 64 attention heads (8 layers x 8 heads) looked at when it
+- what each attention head (8 layers x 8 heads for v3) looked at when it
   chose that token
 - how your prompt was split into BPE tokens, live as you type
 - which tokens have slid out of the 512-token context window on long runs
@@ -24,32 +35,34 @@ prompt and watch it write one token at a time, then click any token to see:
 | File | What it does |
 |---|---|
 | `prepare_data.py` | Downloads 42 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~36 MB, de-duplicated, half code and half prose |
+| `prepare_sft.py` | Builds the v3 Pro fine-tuning data (`data_sft/`): ~5,500 `### Question:` / `### Answer:` pairs generated from the CPython docs, FAQ, docstrings and TheAlgorithms |
 | `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
-| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; float16 mixed precision on CUDA, bfloat16 on TPU |
+| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`, `--finetune` (SFT from a checkpoint); float16 mixed precision on CUDA, bfloat16 on TPU |
 | `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
-| `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty |
-| `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
-| `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript |
+| `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty, Q&A format and `--stop` strings |
+| `export_web.py` | Quantises the checkpoint to int8 (`web/<prefix>.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
+| `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript, `web/models.js` the model registry behind the selector |
 | `tests/` | JavaScript vs PyTorch parity check, sliding-window test, preset-prompt benchmark |
 | `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
 | `legacy/rnn_numpy.py` | The original character-level NumPy RNN |
 
 ### Models
 
-| | v2 | v3 / v3_plus (on the website, code default) |
-|---|---|---|
-| Parameters | 5.87M | 15.77M |
-| Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 |
-| SwiGLU hidden size | 576 | 1,024 |
-| Vocabulary | 3,096 (3,000 merges) | 4,192 (4,096 merges), 3.5 characters per token |
-| Training data | 6 MB | 36 MB (10.2M tokens) |
-| Browser weights (int8) | 6.0 MB | 15.9 MB |
+| | v2 (`web/model_v2.*`) | v3 / v3_plus (`web/model.*`, code default) | v3 Pro (`web/model_v3_pro.*`) |
+|---|---|---|---|
+| Parameters | 5.87M | 15.77M | 15.77M |
+| Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 | 8 / 8 / 384 |
+| SwiGLU hidden size | 576 | 1,024 | 1,024 |
+| Vocabulary | 3,096 (3,000 merges) | 4,192 (4,096 merges), 3.5 characters per token | 4,193 (v3's + `<\|endoftext\|>`) |
+| Training data | 6 MB | 36 MB (10.2M tokens) | v3_plus + 3.7 MB of Q&A pairs |
+| Browser weights (int8) | 6.0 MB | 15.9 MB | 15.9 MB |
 
-Both use RoPE (so the browser can slide the context window without recomputing),
+All use RoPE (so the browser can slide the context window without recomputing),
 pre-norm RMSNorm, SwiGLU, tied input/output embeddings, no biases, and a 512-token
-context. `web/gpt.js` reads the sizes from `web/model.json`, so either model runs
-in the same page.
+context. `web/gpt.js` reads the sizes from each model's JSON, so every model runs
+in the same page; `web/models.js` adds names, training notes, presets and the
+prompt format.
 
 ## Quick start
 
@@ -79,6 +92,36 @@ records what went in.
 If training is interrupted, `python train.py --resume` (with the same flags)
 continues from the last saved checkpoint on the same schedule.
 
+## Fine-tuning: v3 Pro
+
+```bash
+python prepare_sft.py --download          # seconds: data_sft/train.txt + val.txt
+python train.py --finetune /path/to/v3_plus/model.pt --data_dir data_sft --out_dir checkpoints_pro
+python generate.py --out_dir checkpoints_pro "How do I reverse a list in Python?"
+python export_web.py --out_dir checkpoints_pro --data_dir data_sft --prefix model_v3_pro
+```
+
+Every example is `### Question:\n...\n\n### Answer:\n...\n<|endoftext|>`. The
+pairs are generated mechanically, with no language model involved, from the same
+pinned sources as the pre-training data: the official Python FAQ (its "How do
+I...?" headings are the questions), every documented function, method and class in
+the library reference ("How do I get the greatest common divisor of the specified
+integers in Python?" from `math.gcd`'s first sentence, or "What does `x()` do?"),
+public stdlib docstrings the reference doesn't cover, tutorial and HOWTO sections, and
+self-contained TheAlgorithms functions with doctests ("Write a Python function to
+..." with the code as the answer). The build is deterministic and prints the files'
+SHA-256 digests.
+
+`--finetune` loads the weights and tokenizer, adds `<|endoftext|>` as one special
+token (a new embedding row initialised to the mean embedding), keeps the
+checkpoint's architecture, resets the step counter and optimizer, and defaults to a
+gentle schedule: `--lr 1e-4 --min_lr 1e-5 --iters 1500 --warmup 100 --dropout 0.1`
+at full context. `generate.py` switches to Q&A format when the tokenizer has
+`<|endoftext|>`: it wraps the prompt, prints only the answer, and stops at
+`<|endoftext|>` or `### Question:` (`--format raw` and `--stop TEXT` override). The
+web page does the same, with a toggle for raw prompts. Colab steps:
+[`colab_setup.md`, section 7](colab_setup.md#7-v3-pro-fine-tune-v3-plus-into-a-python-qa-assistant).
+
 ## Paths, devices and Google Colab
 
 Every script reads its folders from a flag or an environment variable, and
@@ -105,6 +148,8 @@ checkpoint or straight from the published web export (no checkpoint needed):
 python tests/make_ref.py tests/ref.json              # reference from checkpoints/model.pt
 python tests/make_ref.py tests/ref.json --web web    # reference from web/model.json + model.bin
 node tests/parity.mjs tests/ref.json
+python tests/make_ref.py /tmp/ref_v2.json --web web --prefix model_v2   # any other export
+node tests/parity.mjs /tmp/ref_v2.json web model_v2
 ```
 
 To run the web demo locally, serve the folder (opening `index.html` straight from

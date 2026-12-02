@@ -146,6 +146,106 @@ PyTorch for the new weights:
 !MINI_GPT_OUT_DIR={V3} python tests/make_ref.py tests/ref.json && node tests/parity.mjs tests/ref.json
 ```
 
+## 7. v3 Pro: fine-tune v3 Plus into a Python Q&A assistant
+
+v3 Pro is supervised fine-tuning (SFT) of the v3 Plus checkpoint on Python
+question/answer pairs. Run cells 1 and 2 first (cell 3 isn't needed for SFT).
+
+### 7a. Build the Q&A data (a few seconds)
+
+```python
+!python prepare_sft.py --download --sources /content/mini_gpt_sources --data_dir /content/mini_gpt_sft
+```
+
+This fetches the pinned CPython 3.14.0 and TheAlgorithms sources (the same cache
+as cell 3; already there if you ran it) and turns them into Q&A pairs, all in the format
+
+```
+### Question:
+How do I add an item to the end of the list?
+
+### Answer:
+Use the `list.append()` method: `list.append(x)`.
+
+Add an item to the end of the list. Similar to `a[len(a):] = [x]`.
+<|endoftext|>
+```
+
+The pairs come from the official FAQ (its "How do I...?" headings), every documented
+function/method/class in the library reference (an everyday-modules subset gets both a
+"How do I ...?" and a "What does `x()` do?" question), stdlib docstrings, tutorial and
+HOWTO sections, and self-contained TheAlgorithms functions with doctests ("Write a
+Python function to ..."). The build is deterministic; you should see
+
+```
+train: 5,536 examples, 3,733,154 chars | val: 228 examples, 157,466 chars
+sha256: train.txt c2b86b1ae7e8244b, val.txt b6751ea2536599df
+```
+
+### 7b. Fine-tune
+
+Point `V3_PLUS` at the folder your v3 Plus run wrote to (the one holding its
+`model.pt` and `tokenizer.json`):
+
+```python
+V3_PLUS = "/content/drive/MyDrive/mini_gpt_v3_plus"     # change if your v3 Plus run used another folder
+V3_PRO = "/content/drive/MyDrive/mini_gpt_v3_pro"
+!python train.py --finetune {V3_PLUS}/model.pt --data_dir /content/mini_gpt_sft --out_dir {V3_PRO} \
+    --lr 1e-4 --iters 1500 --warmup 100 --dropout 0.1 --compile
+```
+
+The first lines should say:
+
+```
+fine-tuning from .../mini_gpt_v3_plus/model.pt (step 8700, val loss 2.502)
+tokenizer: 4096 merges from .../mini_gpt_v3_plus/tokenizer.json + <|endoftext|> (id 4192)
+examples: train 5,536 | val 228
+vocab 4193 | train ... tokens | val ... tokens
+embedding: 4192 -> 4193 rows (new rows = mean embedding)
+model: 15.77M parameters | 8 layers, 8 heads, d_model 384, SwiGLU 1024, context 512, RoPE + RMSNorm
+```
+
+What `--finetune` does:
+- Loads the v3 Plus weights and its tokenizer (the 4,096 merges are unchanged) and
+  adds one special token, `<|endoftext|>`, so the model can end an answer. Its new
+  embedding row starts at the mean of the others. The architecture comes from the
+  checkpoint, so `--n_layer` and the other size flags are ignored.
+- Starts at step 0 with a fresh optimizer and a gentle schedule. The flags above are
+  also `--finetune`'s defaults (plus `--min_lr 1e-5` and full 512-token context), so
+  they can be left out.
+- Writes `model.pt` (best on the Q&A validation set), `last.pt`, `final.pt`,
+  `tokenizer.json` (with `<|endoftext|>`) and `losses.csv` to `V3_PRO`. Early
+  stopping (`--patience 5`) ends the run if the model starts memorising the Q&A
+  pairs. If the session disconnects, re-run 7a and the same command plus `--resume`.
+
+It should take about 5 minutes on a T4: the 6,000-step v3 run at batch 32 took
+32 minutes, and 1,500 steps at batch 16 is an eighth of that work. That is an
+estimate, not a measurement; the step timings in the log give the real pace.
+
+### 7c. Try it and put it on the website
+
+```python
+!python generate.py --out_dir {V3_PRO} "How do I reverse a list in Python?"
+!python generate.py --out_dir {V3_PRO} "Write a Python function to check whether a string is a palindrome." -n 300
+!python generate.py --out_dir {V3_PRO} --format raw "### Question:\nWhat is a tuple?\n\n### Answer:\n" --stop "### Question:"
+!python export_web.py --out_dir {V3_PRO} --data_dir /content/mini_gpt_sft --prefix model_v3_pro
+```
+
+`generate.py` sees `<|endoftext|>` in the tokenizer and switches to Q&A format on its
+own: it wraps the prompt as `### Question:\n<prompt>\n\n### Answer:\n`, prints only
+the answer, and stops at `<|endoftext|>` or `### Question:` (`--format raw` sends the
+prompt as is; `--stop` adds stop strings).
+
+`export_web.py --prefix model_v3_pro` writes `web/model_v3_pro.json` and
+`web/model_v3_pro.bin` (about 16 MB) and leaves `web/model.json` / `web/model.bin`
+(v3 Plus) alone. Upload those two files to GitHub's `web/` folder and the website's
+model selector enables **v3 Pro &mdash; 15.8M Python Q&A** (until then it is listed as
+coming soon). To check the browser engine against PyTorch on the new files:
+
+```python
+!python tests/make_ref.py /content/ref_pro.json --web web --prefix model_v3_pro && node tests/parity.mjs /content/ref_pro.json web model_v3_pro
+```
+
 ## Training on a TPU (v5e-1)
 
 Select **Runtime > Change runtime type > v5e-1 TPU**, then run cells 1-3 as

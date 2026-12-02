@@ -1,16 +1,24 @@
-// mini-gpt v2 in the browser: BPE tokenizer + transformer forward pass in plain JavaScript.
+// mini-gpt in the browser: BPE tokenizer + transformer forward pass in plain JavaScript.
 // Mirrors bpe.py and model.py (RoPE, RMSNorm, SwiGLU, tied embeddings), so the
 // numbers match the PyTorch model. Works in browsers and in Node (for tests).
 
 // ---------------------------------------------------------------- tokenizer
 const PATTERN = /'(?:s|t|re|ve|m|ll|d)| ?[A-Za-z_]+| ?[0-9]{1,3}| ?[^\sA-Za-z0-9_]+|\s+(?!\S)|\s+/g;
 
+export const EOS = "<|endoftext|>";
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export class Tokenizer {
-  constructor({ base_chars, merges }) {
-    this.vocab = [...base_chars, ...merges.map(([a, b]) => a + b)];
+  // specials (e.g. "<|endoftext|>" in fine-tuned models) come after the merges and
+  // are matched as whole strings before pre-splitting, like bpe.py
+  constructor({ base_chars, merges, specials = [] }) {
+    this.specials = specials;
+    this.vocab = [...base_chars, ...merges.map(([a, b]) => a + b), ...specials];
     this.stoi = new Map(this.vocab.map((t, i) => [t, i]));
     this.ranks = new Map(merges.map(([a, b], r) => [a + "\u0000" + b, r]));
     this.cache = new Map();
+    this.split = specials.length ? new RegExp("(" + specials.map(escapeRe).join("|") + ")") : null;
+    this.eosId = specials.includes(EOS) ? this.stoi.get(EOS) : null;
   }
   static normalize(text) {
     text = text.replace(/\r\n/g, "\n").replace(/\t/g, "    ");
@@ -37,8 +45,13 @@ export class Tokenizer {
     this.cache.set(chunk, ids);
     return ids;
   }
-  encode(text) {
+  encodePlain(text) {
     return (Tokenizer.normalize(text).match(PATTERN) || []).flatMap((c) => this.encodeChunk(c));
+  }
+  encode(text) {
+    if (!this.split) return this.encodePlain(text);
+    // split() with a capture group keeps the specials at odd indices
+    return text.split(this.split).flatMap((piece, k) => (k % 2 ? [this.stoi.get(piece)] : this.encodePlain(piece)));
   }
   decode(ids) {
     return ids.map((i) => this.vocab[i]).join("");
@@ -104,18 +117,39 @@ function loadWeights(meta, buffer) {
   return w;
 }
 
+async function readWithProgress(res, onProgress) {
+  const total = +res.headers.get("Content-Length") || 0;   // may be the compressed size
+  if (!onProgress || !total || !res.body) return res.arrayBuffer();
+  const chunks = [], reader = res.body.getReader();
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length;
+    onProgress(Math.min(1, got / total));
+  }
+  const out = new Uint8Array(got);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out.buffer;
+}
+
 // ---------------------------------------------------------------- model
 export class GPT {
-  static async load(base = "web/") {
+  // Loads <base><prefix>.json + <base><prefix>.bin. onProgress(fraction) reports the
+  // download of the weights when the server sends a Content-Length.
+  static async load(base = "web/", prefix = "model", onProgress = null) {
+    const ok = (r) => { if (!r.ok) throw new Error(`${r.url}: HTTP ${r.status}`); return r; };
     const [meta, buf] = await Promise.all([
-      fetch(base + "model.json").then((r) => r.json()),
-      fetch(base + "model.bin").then((r) => r.arrayBuffer()),
+      fetch(base + prefix + ".json").then(ok).then((r) => r.json()),
+      fetch(base + prefix + ".bin").then(ok).then((r) => readWithProgress(r, onProgress)),
     ]);
     return new GPT(meta, buf);
   }
   constructor(meta, buffer) {
     this.meta = meta;
     this.cfg = meta.config;
+    this.binBytes = buffer.byteLength;
     this.tokenizer = new Tokenizer(meta.tokenizer);
     this.w = loadWeights(meta, buffer);
     const hd = this.cfg.n_embd / this.cfg.n_head;

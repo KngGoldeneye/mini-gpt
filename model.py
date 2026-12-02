@@ -152,12 +152,16 @@ class GPT(nn.Module):
 
     @torch.no_grad()
     def generate(self, idx, max_new_tokens, temperature=0.8, top_k=40, top_p=1.0,
-                 repetition_penalty=1.0):
+                 repetition_penalty=1.0, eos_id=None, should_stop=None):
+        """Sample up to max_new_tokens. Stops early after emitting eos_id (kept in the
+        output), or when should_stop(idx) returns True after a new token."""
         for _ in range(max_new_tokens):
             ctx = idx[:, -self.cfg.block_size:]          # sliding window
             logits = self(ctx)[0][:, -1, :].clone()
             nxt = sample_next(logits[0], ctx[0], temperature, top_k, top_p, repetition_penalty)
             idx = torch.cat([idx, nxt.view(1, 1)], dim=1)
+            if (eos_id is not None and nxt.item() == eos_id) or (should_stop and should_stop(idx)):
+                break
         return idx
 
     def configure_optimizer(self, lr, weight_decay):

@@ -11,6 +11,10 @@ How it works:
      token, recording each merge, until the target number of merges is reached.
 Encoding replays the merges in the order they were learned. Decoding just
 concatenates token strings.
+
+Special tokens (e.g. "<|endoftext|>", added for supervised fine-tuning) sit after
+the merges in the vocabulary. They are matched as whole strings before the text is
+pre-split, so each one is always a single token and never merged with neighbours.
 """
 import json, re
 from collections import Counter, defaultdict
@@ -19,6 +23,7 @@ PATTERN = re.compile(
     r"""'(?:s|t|re|ve|m|ll|d)| ?[A-Za-z_]+| ?[0-9]{1,3}| ?[^\sA-Za-z0-9_]+|\s+(?!\S)|\s+""")
 BASE_CHARS = ["\n"] + [chr(i) for i in range(32, 127)]
 UNK = "?"
+EOS = "<|endoftext|>"
 
 
 def normalize(text):
@@ -27,12 +32,26 @@ def normalize(text):
 
 
 class BPETokenizer:
-    def __init__(self, merges=None):
+    def __init__(self, merges=None, specials=None):
         self.merges = [tuple(m) for m in (merges or [])]
-        self.vocab = BASE_CHARS + ["".join(m) for m in self.merges]
+        self.specials = list(specials or [])
+        self.vocab = BASE_CHARS + ["".join(m) for m in self.merges] + self.specials
         self.stoi = {t: i for i, t in enumerate(self.vocab)}
         self.ranks = {m: r for r, m in enumerate(self.merges)}
         self.cache = {}
+        self._split = (re.compile("(" + "|".join(map(re.escape, self.specials)) + ")")
+                       if self.specials else None)
+
+    def add_special(self, token):
+        """Append a special token (no-op if present). Returns its id."""
+        if token not in self.specials:
+            self.__init__(self.merges, self.specials + [token])
+        return self.stoi[token]
+
+    @property
+    def eos_id(self):
+        """Id of <|endoftext|>, or None for a tokenizer without it (a base model)."""
+        return self.stoi.get(EOS) if EOS in self.specials else None
 
     def __len__(self):
         return len(self.vocab)
@@ -100,8 +119,13 @@ class BPETokenizer:
 
     def encode(self, text):
         ids = []
-        for chunk in PATTERN.findall(normalize(text)):
-            ids.extend(self._encode_chunk(chunk))
+        pieces = self._split.split(text) if self._split else [text]
+        for k, piece in enumerate(pieces):
+            if k % 2:                              # odd pieces are the special tokens themselves
+                ids.append(self.stoi[piece])
+                continue
+            for chunk in PATTERN.findall(normalize(piece)):
+                ids.extend(self._encode_chunk(chunk))
         return ids
 
     def decode(self, ids):
@@ -110,12 +134,14 @@ class BPETokenizer:
     # ---------- persistence ----------
     def save(self, path):
         with open(path, "w") as f:
-            json.dump({"type": "bpe", "base_chars": BASE_CHARS, "merges": self.merges}, f)
+            json.dump({"type": "bpe", "base_chars": BASE_CHARS, "merges": self.merges,
+                       "specials": self.specials}, f)
 
     @classmethod
     def load(cls, path):
         with open(path) as f:
-            return cls(json.load(f)["merges"])
+            d = json.load(f)
+        return cls(d["merges"], d.get("specials"))
 
 
 if __name__ == "__main__":

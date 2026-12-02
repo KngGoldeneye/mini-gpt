@@ -4,6 +4,7 @@
 //   python tests/make_ref.py tests/ref.json
 //   node tests/parity.mjs tests/ref.json
 //   node tests/parity.mjs /tmp/ref.json /path/to/web_dir    # a model exported with --web_dir
+//   node tests/parity.mjs /tmp/ref_pro.json web model_v3_pro # web/model_v3_pro.json + .bin
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -11,8 +12,9 @@ import { GPT, sample } from "../web/gpt.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webDir = process.argv[3] ? path.resolve(process.argv[3]) : path.join(root, "web");
-const meta = JSON.parse(fs.readFileSync(path.join(webDir, "model.json")));
-const b = fs.readFileSync(path.join(webDir, "model.bin"));
+const prefix = process.argv[4] || "model";
+const meta = JSON.parse(fs.readFileSync(path.join(webDir, prefix + ".json")));
+const b = fs.readFileSync(path.join(webDir, prefix + ".bin"));
 let t0 = performance.now();
 const m = new GPT(meta, b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
 const c = m.cfg;
@@ -66,19 +68,27 @@ const long = generate("def f(x):\n    return x\n", 800, { temperature: 0.8, topK
 console.log(`sliding window: ${long.ids.length} tokens total, model position ${m.pos}, window now starts at ${m.windowStart()}, ` +
             `${long.msPerToken.toFixed(1)} ms/token, all ids valid: ${long.ids.every((i) => i >= 0 && i < m.cfg.vocab_size)}`);
 
-// 3. preset prompts benchmark
-const presets = {
+// 3. preset prompts benchmark (Q&A prompts, wrapped in the template, for a fine-tuned model)
+const qa = meta.prompt_format;
+const presets = qa ? {
+  "reverse a list": "How do I reverse a list in Python?",
+  "read a file": "How do I read a file line by line?",
+  "factorial": "Write a Python function to compute the factorial of a number.",
+} : {
   "binary search": 'def binary_search(arr, target):\n    """',
   "stack class": "class Stack:\n    def __init__(self):\n",
   "argument": "The main argument for this change is",
   "rationale": "Rationale\n\nPython has always",
 };
 const opts = { temperature: 0.7, topK: 40, topP: 0.95, repetitionPenalty: 1.1 };
-for (const [name, p] of Object.entries(presets)) {
+for (const [name, q] of Object.entries(presets)) {
+  const p = qa ? qa.template.replace("{prompt}", q) : q;
   const r = generate(p, 160, opts, 7);
-  let text = m.tokenizer.decode(r.ids);
-  const cut = text.indexOf("\n\n\n", p.length);
-  if (cut > 0) text = text.slice(0, cut);
+  const eos = m.tokenizer.eosId;
+  const end = eos == null ? -1 : r.ids.indexOf(eos, m.tokenizer.encode(p).length);
+  let text = m.tokenizer.decode(end >= 0 ? r.ids.slice(0, end) : r.ids);
+  const stops = qa ? qa.stop : ["\n\n\n"];
+  for (const s of stops) { const cut = text.indexOf(s, p.length); if (cut > 0) text = text.slice(0, cut); }
   console.log(`\n===== ${name}: ${r.msPerToken.toFixed(1)} ms/token (${(1000 / r.msPerToken).toFixed(0)} tokens/s), prompt read in ${r.prefill.toFixed(0)} ms =====\n${text}`);
 }
 process.exit(ok ? 0 : 1);
