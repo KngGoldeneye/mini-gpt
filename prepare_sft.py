@@ -3,6 +3,7 @@ Build the supervised fine-tuning (SFT) data for v3 Pro, the Python Q&A assistant
 
   python prepare_sft.py --download      # fetch missing sources, write data_sft/
   python prepare_sft.py                 # reuse the source cache
+  python prepare_sft.py --extra_dir ~/Downloads/my_studio_dataset   # + your own Q&A pairs
 
 It writes data_sft/train.txt, data_sft/val.txt and data_sft/manifest.json (or
 --data_dir / MINI_GPT_SFT_DIR). Every example has the same shape:
@@ -27,6 +28,20 @@ pinned, permissively licensed sources as prepare_data.py, in the same source cac
   TheAlgorithms/Python (MIT)
     - self-contained functions with docstrings and doctests, as
       "Write a Python function to <docstring summary>." with the code as the answer
+
+--extra_dir mixes in a custom dataset, such as a folder (or a single file)
+exported by miniGPT Studio (https://github.com/KngGoldeneye/mini-trainer). Its
+.txt files may use any of these blocks, and are converted to the format above:
+
+  ### Instruction: / ### Input: (optional) / ### Response:     (Alpaca)
+  User: / Assistant:   (also Human:, AI:, Bot:; one pair per user turn)
+  <|user|> / <|assistant|> / <|endoftext|>                      (chat markers)
+  ### Question: / ### Answer:                                   (already in this format)
+
+and .json / .jsonl files may hold records with instruction/input/output,
+prompt/response, question/answer, or messages/conversations lists. Pairs that
+are not about Python are dropped (pass --extra_all to keep everything), and
+duplicates of built-in questions are skipped.
 
 The build is deterministic (sorted inputs, hash-based choices, a seeded shuffle)
 and prints SHA-256 digests of both files. Answers are capped in length so most
@@ -551,8 +566,134 @@ def algos_pairs(root):
     return out
 
 
+# ---------------------------------------------------------------- --extra_dir: custom datasets (miniGPT Studio)
+# Role markers at the start of a line (or anywhere, for the chat tokens) -> q / input / a / end.
+ROLE_RE = re.compile(
+    r"(?P<q>^[ \t]*###[ \t]*(?:Instruction|Question|Prompt)[ \t]*:[ \t]*\n?"
+    r"|^[ \t]*(?:User|Human)[ \t]*:[ \t]*|<\|user\|>[ \t]*\n?)"
+    r"|(?P<input>^[ \t]*###[ \t]*(?:Input|Context)[ \t]*:[ \t]*\n?)"
+    r"|(?P<a>^[ \t]*###[ \t]*(?:Response|Answer|Output)[ \t]*:[ \t]*\n?"
+    r"|^[ \t]*(?:Assistant|AI|Bot)[ \t]*:[ \t]*|<\|assistant\|>[ \t]*\n?)"
+    r"|(?P<end><\|endoftext\|>|\n[ \t]*\n[ \t]*\n)",
+    re.M | re.I)
+
+# Signs that a question or answer is about Python (filler such as greetings or trivia has none).
+PY_RE = re.compile(
+    r"\bpython\d?\b|\bpip3? install\b|```\s*(?:python|py|pycon)\b|>>> |\bdef [A-Za-z_]\w*\s*\("
+    r"|^\s*(?:from [\w.]+ )?import [\w.]+|\bclass [A-Za-z_]\w*\s*[(:]|\bprint\(|\bself\.|__\w+__|\blambda\b"
+    r"|\.py\b|\b(?:numpy|pandas|django|flask|fastapi|pytest|asyncio|matplotlib|scipy|pydantic|virtualenv|venv)\b"
+    r"|\b(?:list|dict|tuple|set) comprehension|\bf-strings?\b|\b(?:Type|Value|Key|Index|Attribute|Import|Name)Error\b"
+    r"|\b(?:len|range|enumerate|zip|isinstance|sorted|open)\(",
+    re.I | re.M)
+
+
+def is_python(q, a):
+    return bool(PY_RE.search(q) or PY_RE.search(a))
+
+
+def text_pairs(text):
+    """(question, answer) pairs from text with Alpaca, User:/Assistant:, chat-marker or Q&A blocks."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").lstrip("﻿")
+    pairs, q, inp, a, role, start = [], None, None, None, None, 0
+
+    def close(upto):
+        nonlocal q, inp, a
+        body = text[start:upto].strip()
+        if role == "q":
+            q, inp, a = body, None, None
+        elif role == "input":
+            inp = body
+        elif role == "a" and q:
+            question = q + (f"\n\n{inp}" if inp else "")
+            if question and body:
+                pairs.append((question, body))
+            q = inp = None            # next answer needs a new question (multi-turn: one pair per turn)
+
+    for m in ROLE_RE.finditer(text):
+        if m.lastgroup == "end" and m.group().strip() == "" and text.count("```", start, m.start()) % 2:
+            continue                  # two blank lines inside a code block, not the end of a document
+        close(m.start())
+        role, start = m.lastgroup, m.end()
+        if role == "end":
+            q = inp = None
+    close(len(text))
+    return pairs
+
+
+def record_pairs(rec):
+    """(question, answer) pairs from one JSON record in a common instruction/chat shape."""
+    if not isinstance(rec, dict):
+        return []
+    get = lambda *ks: next((str(rec[k]) for k in ks if isinstance(rec.get(k), (str, int, float)) and str(rec[k]).strip()), "")
+    turns = rec.get("messages") or rec.get("conversations") or rec.get("conversation")
+    if isinstance(turns, list):
+        out, q = [], None
+        for t in turns:
+            if not isinstance(t, dict):
+                continue
+            who = str(t.get("role") or t.get("from") or "").lower()
+            said = str(t.get("content") or t.get("value") or t.get("text") or "").strip()
+            if who in ("user", "human", "prompter"):
+                q = said
+            elif who in ("assistant", "gpt", "bot", "ai", "model") and q and said:
+                out.append((q, said)); q = None
+        return out
+    q = get("instruction", "prompt", "question", "query", "input" if "instruction" not in rec else "")
+    if "instruction" in rec and get("input"):
+        q = f"{q}\n\n{get('input')}"
+    a = get("output", "response", "answer", "completion", "chosen")
+    return [(q, a)] if q and a else []
+
+
+def extra_pairs(path, keep_all=False):
+    """Q&A pairs from a custom dataset folder or file, plus counts for the report."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if os.path.isfile(path):
+        files = [path]
+    elif os.path.isdir(path):
+        files = sorted(f for f in glob.glob(os.path.join(path, "**", "*"), recursive=True)
+                       if os.path.isfile(f) and f.lower().endswith((".txt", ".md", ".json", ".jsonl"))
+                       and os.path.basename(f).lower() not in ("manifest.json", "tokenizer.json", "readme.md"))
+    else:
+        raise SystemExit(f"--extra_dir {path}: no such file or folder")
+    found = []
+    for f in files:
+        raw = open(f, encoding="utf-8", errors="replace").read()
+        if f.lower().endswith(".jsonl"):
+            recs = []
+            for line in raw.splitlines():
+                try:
+                    recs.append(json.loads(line))
+                except ValueError:
+                    pass
+            got = [p for r in recs for p in record_pairs(r)]
+        elif f.lower().endswith(".json"):
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                d = []
+            d = (d.get("data") or d.get("examples") or [d]) if isinstance(d, dict) else d
+            got = [p for r in (d if isinstance(d, list) else []) for p in record_pairs(r)]
+        else:
+            got = text_pairs(raw)
+        print(f"  extra: {os.path.relpath(f, path) if f != path else os.path.basename(f)}: {len(got):,} pairs", flush=True)
+        found += got
+    out, dropped = [], 0
+    for q, a in found:
+        if not keep_all and not is_python(q, a):
+            dropped += 1
+            continue
+        a = shorten(tidy(a))
+        if a:
+            out.append(("extra", q, a))
+    if not found:
+        print(f"  warning: no Q&A blocks found in {path} (expected ### Instruction:/### Response:, "
+              f"User:/Assistant:, <|user|>/<|assistant|> or ### Question:/### Answer:)")
+    return out, {"files": len(files), "pairs_found": len(found), "not_python": dropped}
+
+
 # ---------------------------------------------------------------- build
-def build(cache, out_dir):
+def build(cache, out_dir, extra_dir=None, extra_all=False):
     git = {n: os.path.join(cache, n) for n in pd.GIT_SOURCES}
     for n in ("cpython", "algos"):
         if not os.path.isdir(git[n]):
@@ -567,6 +708,11 @@ def build(cache, out_dir):
         "tutorial + howto": tutorial_pairs(doc),
         "TheAlgorithms": algos_pairs(git["algos"]),
     }
+    extra_info = None
+    if extra_dir:                    # last, so the built-in pairs win any duplicate question
+        pools["extra"], extra_info = extra_pairs(extra_dir, extra_all)
+        print(f"  extra: {extra_info['pairs_found']:,} pairs found, {extra_info['not_python']:,} not about Python dropped"
+              + (" (--extra_all keeps them)" if extra_info["not_python"] else ""), flush=True)
     rng = random.Random(42)
     examples, report, seen_q = [], {}, set()
     for name, pool in pools.items():
@@ -579,7 +725,7 @@ def build(cache, out_dir):
             seen_q.add(key)
             uniq.append((name, q, a))
         rng.shuffle(uniq)
-        uniq = uniq[:CAPS[name]]
+        uniq = uniq[:CAPS.get(name, len(uniq))]
         report[name] = {"examples": len(uniq), "chars": sum(len(q) + len(a) for _, q, a in uniq)}
         print(f"  {name:18s} {len(uniq):6d} examples {report[name]['chars']:>10,} chars", flush=True)
         examples += uniq
@@ -599,7 +745,9 @@ def build(cache, out_dir):
     print("sha256: " + ", ".join(f"{f} {d[:16]}" for f, d in digests.items()))
     json.dump({"format": "### Question:\\n...\\n\\n### Answer:\\n...\\n" + EOS,
                "sources": {"cpython": pd.GIT_SOURCES["cpython"][1], "algos": pd.GIT_SOURCES["algos"][1]},
-               "sections": report, "train_examples": len(train), "val_examples": len(val),
+               "sections": report, "extra": ({"path": os.path.abspath(os.path.expanduser(extra_dir)),
+                                              "python_only": not extra_all, **extra_info} if extra_info else None),
+               "train_examples": len(train), "val_examples": len(val),
                "train_chars": sizes["train.txt"], "val_chars": sizes["val.txt"], "sha256": digests},
               open(os.path.join(out_dir, "manifest.json"), "w"), indent=1)
 
@@ -609,6 +757,10 @@ if __name__ == "__main__":
     ap.add_argument("--download", action="store_true", help="fetch CPython and TheAlgorithms if missing")
     ap.add_argument("--sources", default=None, help="source cache (default .cache/sources or MINI_GPT_SOURCES)")
     ap.add_argument("--data_dir", default=None, help="output folder (default data_sft/ or MINI_GPT_SFT_DIR)")
+    ap.add_argument("--extra_dir", default=None,
+                    help="custom dataset folder or file (e.g. a miniGPT Studio export) to convert and mix in")
+    ap.add_argument("--extra_all", action="store_true",
+                    help="with --extra_dir: keep pairs that are not about Python too")
     a = ap.parse_args()
     import runtime
     cache = os.path.abspath(os.path.expanduser(a.sources or os.environ.get("MINI_GPT_SOURCES")
@@ -620,4 +772,4 @@ if __name__ == "__main__":
             pd.fetch_git(cache, n)
     out = os.path.abspath(os.path.expanduser(a.data_dir or os.environ.get("MINI_GPT_SFT_DIR")
                                              or os.path.join(runtime.REPO, "data_sft")))
-    build(cache, out)
+    build(cache, out, a.extra_dir, a.extra_all)

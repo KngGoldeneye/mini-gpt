@@ -10,19 +10,34 @@ of Python code and documentation on a free Colab T4 GPU, reaching validation los
 
 **Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
 
-Next up is **v3 Pro**, v3_plus after supervised fine-tuning (SFT) on about 5,500
+**v3 Pro** is live too: v3_plus after supervised fine-tuning (SFT) on about 5,500
 Python question/answer pairs, so it answers "How do I...?" and "Write a Python
-function to..." questions and stops when it's done. `prepare_sft.py` builds the data
-and `train.py --finetune` trains it (see [Fine-tuning: v3 Pro](#fine-tuning-v3-pro)).
-The website's model selector lists it as coming soon until `web/model_v3_pro.bin`
-is uploaded.
+function to..." questions and stops when it's done. Its best checkpoint (step
+1,500) reaches validation loss **1.432** (perplexity **4.19**) on held-out Q&A
+pairs. `prepare_sft.py` builds the data and `train.py --finetune` trains it (see
+[Fine-tuning: v3 Pro](#fine-tuning-v3-pro)).
 
-The web demo runs the trained model in plain JavaScript, with no server. A model
-selector at the top switches between v3 Plus (base), v3 Pro (Python Q&A) and v2
-(legacy) without reloading: the description, model card (architecture, parameters,
-vocabulary, training data and steps, validation loss, download size), preset
-prompts, sampling defaults, prompt format and attention grid all follow the selected
-model. Type a prompt and watch it write one token at a time, then click any token to see:
+The web demo runs the trained models in plain JavaScript, with no server. A
+full-page model selector at the top switches models without reloading; v3 Plus is
+the default:
+
+| Selector entry | Files | Status |
+|---|---|---|
+| v3 Plus — 15.8M Base | `web/model.*` | live (default), val loss 2.502, perplexity 12.2 |
+| v3 Pro — 15.8M Python Q&A | `web/model_v3_pro.*` | live, val loss 1.432, perplexity 4.19 |
+| v3 Pro Max — 15.8M Enhanced Q&A | `web/model_v3_pro_max.*` | coming soon (v3 Pro + miniGPT Studio data via `prepare_sft.py --extra_dir`) |
+| v4 — 35.6M Python Logic | `web/model_v4.*` | coming soon (trained from the `v4` branch) |
+| v5 Chat — 35.6M Everyday Chatbot | `web/model_v5_chat.*` | coming soon (trained from the `v5` branch) |
+| v3, v2, v1 | `web/model_v3.*`, `web/model_v2.*`, `web/model_v1.*` | earlier models |
+
+A model is listed as "coming soon" until its `.json` and `.bin` are uploaded to
+`web/`; then it becomes selectable with no code change. The description, model card
+(architecture, parameters, vocabulary, training data and steps, validation loss,
+download size), preset prompts, sampling defaults, prompt format and attention grid
+all follow the selected model. Chat models (v5 Chat) open in a multi-turn chat-bubble
+view with starter prompts, formatted as `<|user|>\n...\n<|assistant|>\n...` and
+ending each reply at `<|endoftext|>` or the next `<|user|>`; the token inspector is
+a second tab. Type a prompt and watch it write one token at a time, then click any token to see:
 - the next-token probabilities, before and after repetition penalty,
   temperature, top-k and top-p, with labels on the tokens each setting changed
 - what each attention head (8 layers x 8 heads for v3) looked at when it
@@ -35,7 +50,7 @@ model. Type a prompt and watch it write one token at a time, then click any toke
 | File | What it does |
 |---|---|
 | `prepare_data.py` | Downloads 42 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~36 MB, de-duplicated, half code and half prose |
-| `prepare_sft.py` | Builds the v3 Pro fine-tuning data (`data_sft/`): ~5,500 `### Question:` / `### Answer:` pairs generated from the CPython docs, FAQ, docstrings and TheAlgorithms |
+| `prepare_sft.py` | Builds the v3 Pro fine-tuning data (`data_sft/`): ~5,500 `### Question:` / `### Answer:` pairs generated from the CPython docs, FAQ, docstrings and TheAlgorithms; `--extra_dir` converts and mixes in custom (e.g. miniGPT Studio) Q&A datasets |
 | `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
 | `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`, `--finetune` (SFT from a checkpoint); float16 mixed precision on CUDA, bfloat16 on TPU |
@@ -44,7 +59,7 @@ model. Type a prompt and watch it write one token at a time, then click any toke
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty, Q&A format and `--stop` strings |
 | `export_web.py` | Quantises the checkpoint to int8 (`web/<prefix>.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
 | `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript, `web/models.js` the model registry behind the selector |
-| `tests/` | JavaScript vs PyTorch parity check, sliding-window test, preset-prompt benchmark |
+| `tests/` | JavaScript vs PyTorch parity check (`parity_all.sh` runs it on every `web/model*` export), sliding-window test, preset-prompt benchmark |
 | `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
 | `legacy/rnn_numpy.py` | The original character-level NumPy RNN |
 
@@ -123,6 +138,33 @@ at full context. `generate.py` switches to Q&A format when the tokenizer has
 web page does the same, with a toggle for raw prompts. Colab steps:
 [`colab_setup.md`, section 7](colab_setup.md#7-v3-pro-fine-tune-v3-plus-into-a-python-qa-assistant).
 
+### Mixing in your own Q&A data (`--extra_dir`)
+
+`--extra_dir` takes a folder (or one file) of your own examples, such as a dataset
+exported from [miniGPT Studio](https://github.com/KngGoldeneye/mini-trainer), converts
+it to the same `### Question:` / `### Answer:` / `<|endoftext|>` format and mixes it
+with the built-in pairs:
+
+```bash
+python prepare_sft.py --extra_dir ~/Downloads/my_studio_dataset
+python train.py --finetune /path/to/v3_plus/model.pt --data_dir data_sft --out_dir checkpoints_pro_max
+python export_web.py --out_dir checkpoints_pro_max --data_dir data_sft --prefix model_v3_pro_max
+```
+
+It reads every `.txt` / `.md` file (Alpaca `### Instruction:` / optional `### Input:` /
+`### Response:` blocks, `User:` / `Assistant:` turns, `<|user|>` / `<|assistant|>`
+chat markers, or blocks already in `### Question:` / `### Answer:` form) and every
+`.json` / `.jsonl` file (records with `instruction`/`input`/`output`,
+`prompt`/`response`, `question`/`answer`, or `messages` / `conversations` lists).
+Each user turn with its reply becomes one example. Pairs with no sign of Python
+(greetings, trivia and other filler) are dropped unless you pass `--extra_all`, and
+questions that duplicate a built-in one are skipped. The built-in pairs are the same
+with or without it, and the extras come on top: the built-in set alone gives
+5,529 train / 238 val examples from the pinned sources, so with `--extra_dir`
+`train.py` reports `examples: train` above that. Feeding a Studio export to `train.py --finetune --data_dir` directly
+counts 0 examples, because its text has no `<|endoftext|>` markers: convert it with
+`--extra_dir` first.
+
 ## Custom datasets (miniGPT Studio)
 
 Any folder with a `train.txt` works as `--data_dir`, including the dataset bundles
@@ -180,7 +222,13 @@ python tests/make_ref.py tests/ref.json --web web    # reference from web/model.
 node tests/parity.mjs tests/ref.json
 python tests/make_ref.py /tmp/ref_v2.json --web web --prefix model_v2   # any other export
 node tests/parity.mjs /tmp/ref_v2.json web model_v2
+tests/parity_all.sh                                  # every web/model*.json export, v1 included
 ```
+
+Current results: v3 Plus 1.6e-5, v3 Pro 1.2e-5, v3 1.4e-5, v2 1.1e-5 and v1
+8.6e-6 worst |logit| difference (tolerance 1e-3). `web/gpt.js` also reads v5-style
+exports (chat markers built from reserved merges, Unicode folded to ASCII): a small
+model exported that way matched PyTorch to 2.4e-7, with identical token ids.
 
 To run the web demo locally, serve the folder (opening `index.html` straight from
 disk won't load the model files):
@@ -236,6 +284,18 @@ stays grammatical over whole paragraphs, refers to real APIs (for example
 `django.db.models.Model.get_absolute_url()`) and produces PEP-style headings and
 bullet lists. What has not: meaning. Functions still don't compute what their
 names and doctests say, and essays drift between topics.
+
+### v3 Pro (live)
+
+v3_plus fine-tuned on the `prepare_sft.py` Q&A pairs with `train.py --finetune`
+(learning rate 1e-4, 100 warmup steps, cosine decay, dropout 0.1, batch 16 x 512
+tokens). The best checkpoint is **step 1,500, validation loss 1.432 (perplexity
+4.19)** on held-out Q&A pairs, measured on the int8 weights the website serves
+(`web/model_v3_pro.*`). That perplexity is on answers in a fixed template, so it is
+not comparable with v3_plus's 12.2 on raw pre-training text. The model learned the
+shape of an answer (restate the API, explain it, show code, stop at
+`<|endoftext|>`), not new knowledge: it often names the right module but the wrong
+function, so check its answers.
 
 ### v2 and v1 (first CPU runs)
 

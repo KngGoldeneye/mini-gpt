@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>mini-gpt, opened up</title>
-  <meta name="description" content="Small language models running in your browser: a 15.8M-parameter Python base model and a fine-tuned Python Q&amp;A assistant. Type a prompt and watch them pick each token.">
+  <meta name="description" content="Small language models running in your browser: Python base models, a fine-tuned Python Q&amp;A assistant and an everyday chatbot. Type a prompt and watch them pick each token.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -41,6 +41,68 @@
     </dl>
   </section>
 
+  <nav class="modes" id="modes" role="tablist" aria-label="View" hidden>
+    <button type="button" role="tab" id="tab-chat" aria-controls="chat-view" aria-selected="true" data-mode="chat">Chat</button>
+    <button type="button" role="tab" id="tab-inspect" aria-controls="inspect-view" aria-selected="false" data-mode="inspect">Token inspector</button>
+  </nav>
+
+  <!-- Chat view: shown only for chat models (v5 Chat), whose turns are <|user|> / <|assistant|> / <|endoftext|>. -->
+  <section class="chat" id="chat-view" role="tabpanel" aria-labelledby="tab-chat" hidden>
+    <div class="chat-main">
+      <div class="thread" id="thread" aria-live="polite" aria-label="Conversation">
+        <div class="welcome" id="welcome">
+          <h2 id="welcome-h">Hi! I&rsquo;m v5 Chat.</h2>
+          <p id="welcome-p">Say hello, ask an everyday &ldquo;how&rdquo; or &ldquo;why&rdquo; question, or ask for ideas. I&rsquo;m small, so I make mistakes &mdash; please double-check anything important.</p>
+          <div class="starters" id="starters" role="group" aria-label="Starter prompts"></div>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <label class="sr-only" for="chat-input">Message</label>
+        <textarea id="chat-input" rows="1" placeholder="Message&hellip;" title="Enter sends; Shift+Enter starts a new line" disabled></textarea>
+        <button type="submit" class="primary" id="send" disabled>Send</button>
+        <button type="button" id="chat-stop" hidden>Stop</button>
+      </form>
+      <div class="chat-meta">
+        <span id="ctx-meter">Context: 0 tokens</span>
+        <span class="chat-meta-actions">
+          <button type="button" id="new-chat">New chat</button>
+          <button type="button" id="to-inspector" title="Open this conversation in the token inspector">Inspect the tokens</button>
+        </span>
+      </div>
+    </div>
+
+    <aside class="chat-side" aria-label="Reply settings">
+      <details open id="chat-settings">
+        <summary>Reply settings</summary>
+        <div class="knobs">
+          <label>
+            <span>Temperature <output id="c-temp-out">0.70</output></span>
+            <input type="range" id="c-temp" min="0" max="1.5" step="0.05" value="0.7">
+            <small>Lower is more focused and predictable; higher is more varied.</small>
+          </label>
+          <label>
+            <span>Top-k <output id="c-topk-out">40</output></span>
+            <input type="range" id="c-topk" min="0" max="100" step="1" value="40">
+          </label>
+          <label>
+            <span>Top-p <output id="c-topp-out">0.90</output></span>
+            <input type="range" id="c-topp" min="0.5" max="1" step="0.01" value="0.9">
+          </label>
+          <label>
+            <span>Repetition penalty <output id="c-rep-out">1.10</output></span>
+            <input type="range" id="c-rep" min="1" max="1.5" step="0.01" value="1.1">
+          </label>
+          <label>
+            <span>Longest reply <output id="c-len-out">300</output> tokens</span>
+            <input type="range" id="c-len" min="20" max="600" step="10" value="300">
+          </label>
+        </div>
+      </details>
+      <p class="hint side-note">The whole conversation is fed to the model as one text, with <code>&lt;|user|&gt;</code> and <code>&lt;|assistant|&gt;</code> markers between turns. A reply ends when the model writes <code>&lt;|endoftext|&gt;</code> or starts the next <code>&lt;|user|&gt;</code> turn. Once the chat passes <span data-fill="block_size">1,024</span> tokens, the oldest messages slide out of view.</p>
+    </aside>
+  </section>
+
+  <div id="inspect-view" role="tabpanel" aria-labelledby="tab-inspect">
   <ol class="pipeline" id="pipeline" aria-label="What happens for every new token">
     <li data-stage="1"><b>Split into tokens</b><span>Text becomes a list of subword pieces</span></li>
     <li data-stage="2"><b>Look up vectors</b><span>Each token becomes a list of <span data-fill="n_embd">384</span> numbers</span></li>
@@ -140,6 +202,7 @@
       </article>
     </div>
   </section>
+  </div>
 
   <section class="learn" aria-labelledby="learn-h">
     <h2 id="learn-h">How it works</h2>
@@ -171,6 +234,10 @@
       <details id="learn-sft" hidden>
         <summary>Fine-tuning into a Q&amp;A assistant</summary>
         <p>v3 Pro starts from v3 Plus&rsquo;s weights and keeps training, gently (learning rate 1e-4 instead of 6e-4), on thousands of examples shaped like <code>### Question:</code> &hellip; <code>### Answer:</code> &hellip; <code>&lt;|endoftext|&gt;</code>. That is supervised fine-tuning. One new token, <code>&lt;|endoftext|&gt;</code>, is added to the vocabulary so the model can say &ldquo;I&rsquo;m done&rdquo;; the page stops as soon as it picks it. Turn off Q&amp;A format to see what it does with raw text.</p>
+      </details>
+      <details id="learn-chat" hidden>
+        <summary>From text predictor to chatbot</summary>
+        <p>A chat model is pre-trained to predict the next token, then fine-tuned on conversations written with the markers <code>&lt;|user|&gt;</code>, <code>&lt;|assistant|&gt;</code> and <code>&lt;|endoftext|&gt;</code>, each a single token. The loss is counted only on the assistant&rsquo;s replies, so it learns to answer rather than to imitate the user. The page feeds the whole conversation back in each turn and stops the reply at <code>&lt;|endoftext|&gt;</code> or a new <code>&lt;|user|&gt;</code>.</p>
       </details>
       <details>
         <summary>Context window</summary>

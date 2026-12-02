@@ -5,8 +5,11 @@
 // registry adds what the files can't say: names, how and on what each model was
 // trained, its preset prompts, sampling defaults and prompt format.
 //
-// A model whose <prefix>.json isn't on the server (e.g. v3 Pro before it has been
-// trained and exported) is listed as "coming soon" and can't be selected.
+// A model whose <prefix>.json isn't on the server (e.g. v4 before it has been
+// trained and exported) is listed as "coming soon" and can't be selected; it becomes
+// selectable as soon as web/<prefix>.json and web/<prefix>.bin are uploaded.
+// kind: "base" (raw completion), "qa" (### Question / ### Answer template) or
+// "chat" (multi-turn chat bubbles with <|user|> / <|assistant|> / <|endoftext|>).
 
 export const MODELS = [
   {
@@ -53,8 +56,76 @@ export const MODELS = [
     // Used if the exported JSON has no prompt_format (export_web.py writes the same one).
     promptFormat: { template: "### Question:\n{prompt}\n\n### Answer:\n", stop: ["### Question:"], eos: "<|endoftext|>" },
   },
+  // Listed as "coming soon" (not selectable) until their <prefix>.json + .bin are uploaded to web/.
+  {
+    id: "v3_pro_max",
+    prefix: "model_v3_pro_max",
+    name: "v3 Pro Max",
+    label: "v3 Pro Max — 15.8M Enhanced Q&A",
+    kind: "qa",
+    tagline: "v3 Pro’s recipe with a bigger, richer set of questions: the built-in Python Q&A pairs plus custom datasets made in miniGPT Studio, mixed in with prepare_sft.py --extra_dir. Ask it how to do something in Python, or to write a small function.",
+    data: "The ~5,500 built-in Python Q&A pairs from prepare_sft.py, plus custom Python Q&A datasets exported from miniGPT Studio (Alpaca ### Instruction / ### Response or User / Assistant blocks, converted to the same ### Question / ### Answer format), on top of v3 Plus’s 36 MB of pre-training.",
+    training: "Fine-tuned from v3 Plus’s weights on the combined Q&A set, with the same settings as v3 Pro (learning rate 1e-4, cosine decay, dropout 0.1, early stopping on held-out Q&A pairs).",
+    valNote: "on held-out Q&A pairs",
+    mistakes: "More and more varied questions teach it more answer shapes, but it is still 15.8 million parameters: it often names the right module but the wrong function, or writes code that looks right and isn’t. Always check its answers.",
+    presets: [
+      { label: "Reverse a list", prompt: "How do I reverse a list in Python?" },
+      { label: "Read a JSON file", prompt: "How do I read a JSON file in Python?" },
+      { label: "Count words", prompt: "Write a Python function that counts how often each word appears in a string." },
+      { label: "Try / except", prompt: "How do I handle an exception in Python?" },
+      { label: "List comprehension", prompt: "What is a list comprehension in Python?" },
+      { label: "Fibonacci function", prompt: "Write a Python function to return the first n Fibonacci numbers." },
+    ],
+    defaults: { temperature: 0.5, topK: 40, topP: 0.9, repetitionPenalty: 1.1, maxNew: 300 },
+    promptFormat: { template: "### Question:\n{prompt}\n\n### Answer:\n", stop: ["### Question:"], eos: "<|endoftext|>" },
+  },
+  {
+    id: "v4",
+    prefix: "model_v4",
+    name: "v4",
+    label: "v4 — 35.6M Python Logic",
+    kind: "base",
+    tagline: "A 35.6-million-parameter base model, more than twice v3’s size, pre-trained on 85 MB of Python: more libraries, tests, algorithms and tutorial-style examples. Give it the start of some code or a docstring and watch it continue.",
+    data: "85.3 MB from 86 pinned, permissively licensed sources (22.1M tokens), 51% code and 49% prose: CPython 3.14 Lib and Lib/test, TheAlgorithms and keon/algorithms, NumPy, SciPy, pandas, scikit-learn, Matplotlib and other libraries with their documentation, gallery examples and the Python docs and PEPs.",
+    training: "Pre-trained from scratch: 10 layers, 8 heads, d_model 512, SwiGLU 1,360, an 8,192-merge tokenizer (vocabulary 8,288) and a 512-token context; peak learning rate 6e-4 with cosine decay, bfloat16 on Ampere+ GPUs or float16 on a T4.",
+    valNote: "on held-out pre-training text (a different tokenizer from v3, so compare bits per character, not perplexity)",
+    mistakes: "More parameters and data give it longer coherent functions and better use of library APIs than v3, but it is still a pattern-matcher: code can look right and still compute the wrong thing.",
+    presets: [
+      { label: "Code: binary search", prompt: 'def binary_search(arr, target):\n    """' },
+      { label: "Code: a stack class", prompt: "class Stack:\n    def __init__(self):\n" },
+      { label: "Code: NumPy", prompt: "import numpy as np\n\n\ndef normalize(x):\n    \"\"\"Scale each row of x to unit length.\"\"\"\n" },
+      { label: "Code: a unit test", prompt: "import unittest\n\n\nclass TestSorting(unittest.TestCase):\n    def test_sorted(self):\n" },
+      { label: "Docs: an argument", prompt: "The main argument for this change is" },
+    ],
+    defaults: { temperature: 0.7, topK: 40, topP: 0.95, repetitionPenalty: 1.1, maxNew: 200 },
+  },
+  {
+    id: "v5_chat",
+    prefix: "model_v5_chat",
+    name: "v5 Chat",
+    label: "v5 Chat — 35.6M Everyday Chatbot",
+    kind: "chat",                      // multi-turn chat bubbles; <|user|> / <|assistant|> / <|endoftext|>
+    tagline: "A 35.6-million-parameter chatbot trained from scratch on everyday English, then taught to chat. Say hello, ask an everyday “how” or “why” question, or ask for ideas. Open the token inspector to see how it picks each word.",
+    data: "Pre-training: 110.9 MB (29.5M tokens) of Simple English Wikipedia, Cosmopedia stories and explanations and SODA everyday dialogues. Chat fine-tuning: 13,931 conversations (3M tokens) from everyday conversations, OpenAssistant 2, Dolly and hand-written examples.",
+    training: "Pre-trained from scratch (10 layers, 8 heads, d_model 512, 1,024-token context), then fine-tuned on multi-turn chats with the loss counted on the assistant’s replies only (learning rate 2e-4, early stopping).",
+    valNote: "on held-out assistant replies",
+    mistakes: "It learned how a friendly reply sounds much better than what is true. It makes up facts, loses track of long conversations and is not a source of advice: double-check anything important.",
+    welcome: "Say hello, ask an everyday “how” or “why” question, or ask for ideas. I’m small, so I make mistakes — please double-check anything important.",
+    presets: [
+      { label: "Hi!", prompt: "Hi! What can we talk about?" },
+      { label: "Rainbows", prompt: "How do rainbows form?" },
+      { label: "Weekend ideas", prompt: "Give me 3 fun weekend ideas" },
+      { label: "Why cats purr", prompt: "Why do cats purr?" },
+      { label: "A short story", prompt: "Can you tell me a short story about a brave little turtle?" },
+      { label: "Dinner tonight", prompt: "What should I cook for dinner tonight?" },
+    ],
+    defaults: { temperature: 0.7, topK: 40, topP: 0.9, repetitionPenalty: 1.1, maxNew: 300 },
+    // Used if the exported JSON has no chat block (export_web.py on the v5 branch writes the same one).
+    chat: { user: "<|user|>", assistant: "<|assistant|>", end: "<|endoftext|>" },
+  },
   {
     id: "v3",
+    legacy: true,                      // listed under "Earlier models"
     prefix: "model_v3",
     name: "v3",
     label: "v3 — 15.8M Base",
@@ -75,6 +146,7 @@ export const MODELS = [
   },
   {
     id: "v2",
+    legacy: true,
     prefix: "model_v2",
     name: "v2",
     label: "v2 — 5.9M Legacy",
@@ -95,6 +167,7 @@ export const MODELS = [
   },
   {
     id: "v1",
+    legacy: true,
     prefix: "model_v1",
     name: "v1",
     label: "v1 — 2.0M Legacy",
@@ -112,10 +185,6 @@ export const MODELS = [
     ],
     defaults: { temperature: 0.7, topK: 30, topP: 1, repetitionPenalty: 1, maxNew: 150 },
   },
-  // In development: listed but not selectable until their status line is removed.
-  { id: "v3_pro_max", prefix: "model_v3_pro_max", name: "v3 Pro Max", label: "v3 Pro Max", status: "dev" },
-  { id: "v4", prefix: "model_v4", name: "v4", label: "v4", status: "dev" },
-  { id: "v5_chat", prefix: "model_v5_chat", name: "v5 Chat", label: "v5 Chat", status: "dev" },
 ];
 
 export const DEFAULT_MODEL = "v3_plus";

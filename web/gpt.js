@@ -8,19 +8,46 @@ const PATTERN = /'(?:s|t|re|ve|m|ll|d)| ?[A-Za-z_]+| ?[0-9]{1,3}| ?[^\sA-Za-z0-9
 export const EOS = "<|endoftext|>";
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Unicode -> ASCII after NFKD decomposition (accents are dropped separately), used by
+// tokenizers trained with folding (v5 Chat). Same table as bpe.py on the v5 branch.
+const FOLD = {
+  "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'", "´": "'", "ʼ": "'",
+  "“": '"', "”": '"', "„": '"', "‟": '"', "″": '"', "«": '"', "»": '"',
+  "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "―": "-", "−": "-",
+  "…": "...", "•": "*", "·": "*", "×": "x", "÷": "/", "⁄": "/",
+  "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O",
+  "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ð": "d", "þ": "th", "ı": "i",
+  " ": " ", " ": " ", " ": " ", " ": " ", "　": " ",
+  "​": "", "‌": "", "‍": "", "﻿": "", "­": "",
+};
+const FOLD_RE = new RegExp("[" + Object.keys(FOLD).join("") + "]", "g");
+
+export function fold(text) {
+  if (!/[^\x00-\x7f]/.test(text)) return text;
+  return text.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(FOLD_RE, (c) => FOLD[c]);
+}
+
 export class Tokenizer {
-  // specials (e.g. "<|endoftext|>" in fine-tuned models) come after the merges and
-  // are matched as whole strings before pre-splitting, like bpe.py
-  constructor({ base_chars, merges, specials = [] }) {
+  // Specials (<|endoftext|>, and <|user|> / <|assistant|> in chat models) are matched as
+  // whole strings before pre-splitting, like bpe.py. v3-style exports append them after
+  // the merges; v5-style exports build each one from reserved merges, so it is already in
+  // the vocabulary and isn't appended again. Either way it encodes to one token.
+  // fold: map curly quotes, dashes and accents to ASCII first (tokenizers trained that way).
+  constructor({ base_chars, merges, specials = [], fold: doFold = false }) {
     this.specials = specials;
-    this.vocab = [...base_chars, ...merges.map(([a, b]) => a + b), ...specials];
+    this.vocab = [...base_chars, ...merges.map(([a, b]) => a + b)];
+    const have = new Set(this.vocab);
+    for (const s of specials) if (!have.has(s)) this.vocab.push(s);
     this.stoi = new Map(this.vocab.map((t, i) => [t, i]));
     this.ranks = new Map(merges.map(([a, b], r) => [a + "\u0000" + b, r]));
     this.cache = new Map();
+    this.fold = doFold;
     this.split = specials.length ? new RegExp("(" + specials.map(escapeRe).join("|") + ")") : null;
     this.eosId = specials.includes(EOS) ? this.stoi.get(EOS) : null;
   }
-  static normalize(text) {
+  specialId(s) { return this.specials.includes(s) ? this.stoi.get(s) : undefined; }
+  static normalize(text, doFold = false) {
+    if (doFold) text = fold(text).replace(/\r(?!\n)/g, "\n");
     text = text.replace(/\r\n/g, "\n").replace(/\t/g, "    ");
     let out = "";
     for (const c of text) {
@@ -46,7 +73,7 @@ export class Tokenizer {
     return ids;
   }
   encodePlain(text) {
-    return (Tokenizer.normalize(text).match(PATTERN) || []).flatMap((c) => this.encodeChunk(c));
+    return (Tokenizer.normalize(text, this.fold).match(PATTERN) || []).flatMap((c) => this.encodeChunk(c));
   }
   encode(text) {
     if (!this.split) return this.encodePlain(text);
@@ -192,7 +219,8 @@ export class GPT {
     this.meta = meta;
     this.cfg = meta.config;
     this.binBytes = buffer.byteLength;
-    this.tokenizer = new Tokenizer(meta.tokenizer);
+    // v5-style exports (meta.chat) were tokenized with Unicode folding; v1-v4 replace non-ASCII with "?".
+    this.tokenizer = new Tokenizer({ ...meta.tokenizer, fold: meta.tokenizer.fold ?? !!meta.chat });
     this.w = loadWeights(meta, buffer);
     // "v1": learned position embeddings, LayerNorm, GELU MLP, biases (the first in-browser model).
     // "v2" (v2, v3, v3 Plus, ...): RoPE, RMSNorm, SwiGLU, no biases.

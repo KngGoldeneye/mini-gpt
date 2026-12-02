@@ -5,6 +5,7 @@
 //   node tests/parity.mjs tests/ref.json
 //   node tests/parity.mjs /tmp/ref.json /path/to/web_dir    # a model exported with --web_dir
 //   node tests/parity.mjs /tmp/ref_pro.json web model_v3_pro # web/model_v3_pro.json + .bin
+//   tests/parity_all.sh                                       # every web/model*.json export
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -29,7 +30,8 @@ const top = (a, k = 5) => [...a.keys()].sort((x, y) => a[y] - a[x]).slice(0, k).
 const TOL = 1e-3;
 let worst = 0, ok = true;
 for (const c of ref.cases) {
-  const ids = m.tokenizer.encode(c.prompt);
+  let ids = m.tokenizer.encode(c.prompt);
+  if (!m.canSlide) ids = ids.slice(0, c.ids.length);   // v1: make_ref.py cut long prompts to its window
   const tokOk = ids.length === c.ids.length && ids.every((v, i) => v === c.ids[i]);
   m.reset();
   let first, last;

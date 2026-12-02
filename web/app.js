@@ -9,7 +9,7 @@ const els = {
     name: $("card-name"), kind: $("card-kind"), arch: $("card-arch"), params: $("card-params"),
     vocab: $("card-vocab"), val: $("card-val"), size: $("card-size"), data: $("card-data"), train: $("card-train"),
   },
-  learnSft: $("learn-sft"), learnSize: $("learn-size"), learnMistakes: $("learn-mistakes"),
+  learnSft: $("learn-sft"), learnChat: $("learn-chat"), qaExplain: $("qa-explain"), learnSize: $("learn-size"), learnMistakes: $("learn-mistakes"),
   stats: $("stats"), prompt: $("prompt"), chips: $("prompt-chips"), tokSummary: $("tok-summary"),
   temp: $("temp"), topk: $("topk"), topp: $("topp"), rep: $("rep"), len: $("len"),
   tempOut: $("temp-out"), topkOut: $("topk-out"), toppOut: $("topp-out"), repOut: $("rep-out"), lenOut: $("len-out"),
@@ -19,14 +19,20 @@ const els = {
   bars: $("bars"), heads: $("heads"), attnCtx: $("attn-ctx"), headsNote: $("heads-note"),
 };
 const TOP_N = 12;            // rows shown in the probability chart
-const KEEP_ATTENTION = 400;  // keep attention maps for the most recent tokens only (64 heads x 512 each for v3)
+// Attention maps are kept for the most recent tokens only. Each token's map holds
+// n_layer x n_head x (up to) block_size weights, so the number kept is set from a fixed
+// budget when a model is loaded: 400 tokens for v3 (8 x 8 heads, 512 context), 320 for
+// v4 (10 x 8, 512) and 160 for v5 Chat (10 x 8, 1,024).
+const ATTENTION_BUDGET = 400 * 64 * 512;
+let KEEP_ATTENTION = 400;
 const DELAY = { slow: 650, normal: 60, fast: 0 };
 const DOC_SEP = "\n\n\n";   // documents were separated by two blank lines in the pre-training data
 const CACHE_MODELS = 2;       // loaded models kept in memory, so switching back is instant
 
 let model, tok;
 let current = null;           // registry entry (web/models.js) of the loaded model
-let format = null;            // Q&A prompt format {template, stop, eos}, or null for raw completion models
+let format = null;            // prompt format {template, stop, eos} for Q&A and chat models, or null for raw completion
+let owner = null;             // whose tokens are in the model's KV cache: "inspect" or "chat"
 const available = new Map();  // model id -> true if its files are on the server
 const loaded = new Map();     // model id -> GPT (least recently used first)
 const S = {
@@ -342,6 +348,7 @@ async function prime() {
     return false;
   }
   model.reset();
+  owner = "inspect";
   Object.assign(S, { ids: [], records: [], checkFrom: 0, goneUpTo: 0, promptLen: ids.length,
                      pending: null, primedFor: text, selected: -1 });
   els.inspGrid.hidden = true;
@@ -383,7 +390,7 @@ async function generateOne(cfg) {
   // A fine-tuned model ends its answer with <|endoftext|>: stop there.
   if (tok.eosId !== null && rec.chosen === tok.eosId) {
     S.pending = null;                        // nothing sensible follows; Generate starts a fresh answer
-    status(`The model picked <|endoftext|>, the end-of-answer token it learned in fine-tuning, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate for another answer.`);
+    status(`The model picked <|endoftext|>, the end-of-${current.kind === "chat" ? "reply" : "answer"} token it learned in fine-tuning, so it stopped after ${S.ids.length - S.promptLen} tokens. Press Generate for another answer.`);
     return false;
   }
   S.pending = model.step(rec.chosen);        // the KV cache slides once it is full
@@ -400,7 +407,7 @@ async function generateOne(cfg) {
     } else {
       // The model started a new question: drop that part and stop.
       trimFrom(from, at);
-      status(`The model began a new "${stop.trim()}" block, so its answer ended there (${S.ids.length - S.promptLen} tokens). Press Generate for another answer.`);
+      status(`The model began a new "${stop.trim()}" ${current.kind === "chat" ? "turn" : "block"}, so its answer ended there (${S.ids.length - S.promptLen} tokens). Press Generate for another answer.`);
     }
     return false;
   }
@@ -447,14 +454,14 @@ function stopRunning() {
 }
 
 async function run(count) {
-  if (S.running || !model) return;
+  if (S.running || C.busy || !model) return;
   setRunning(true);
   S.stopReq = false;
   const input = modelInput();
   const resumed = S.docEnded && S.primedFor === input;
   S.docEnded = false;
   try {
-    if (S.primedFor !== input || !S.pending) {
+    if (S.primedFor !== input || !S.pending || owner !== "inspect") {
       if (!(await prime())) return;
     }
     if (resumed) S.checkFrom = S.ids.length;
@@ -502,19 +509,22 @@ function fill(name, value) {
 function applyModel(entry, m) {
   const prev = current;
   model = m; tok = m.tokenizer; current = entry;
-  format = entry.kind === "qa" ? (m.meta.prompt_format || entry.promptFormat) : null;
+  format = entry.kind === "qa" ? (m.meta.prompt_format || entry.promptFormat)
+         : entry.kind === "chat" ? chatFormat(m, entry) : null;
+  const c0 = m.cfg;
+  KEEP_ATTENTION = Math.max(50, Math.floor(ATTENTION_BUDGET / (c0.n_layer * c0.n_head * c0.block_size)));
   const meta = m.meta, c = m.cfg, n = m.numParams();
   const merges = meta.tokenizer.merges.length, specials = meta.tokenizer.specials || [];
   const ppl = Math.exp(meta.val_loss), bytes = m.binBytes || meta.bin_bytes || 0;
-  const qa = entry.kind === "qa";
+  const qa = entry.kind === "qa", chat = entry.kind === "chat", tuned = qa || chat;
 
   document.title = `mini-gpt ${entry.name}, opened up`;
   els.lede.textContent = entry.tagline;
-  els.stats.textContent = `${(n / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${fmtInt(tok.vocab.length)}-token vocabulary and a ${c.block_size}-token context window${model.canSlide ? " that slides for longer text" : ""}. ${qa ? "Fine-tuned" : "Trained"} for ${fmtInt(meta.step)} steps; validation perplexity ${ppl.toFixed(1)}.`;
+  els.stats.textContent = `${(n / 1e6).toFixed(1)} million parameters in ${c.n_layer} layers with ${c.n_head} attention heads each, a ${fmtInt(tok.vocab.length)}-token vocabulary and a ${c.block_size}-token context window${model.canSlide ? " that slides for longer text" : ""}. ${chat ? "Fine-tuned for chat" : qa ? "Fine-tuned" : "Trained"} for ${fmtInt(meta.step)} steps; validation perplexity ${ppl.toFixed(1)}${chat ? " on assistant replies" : ""}.`;
 
   els.card.name.textContent = entry.label;
-  els.card.kind.textContent = qa ? "Q&A assistant" : entry.kindLabel || "base model";
-  els.card.kind.className = "kind" + (qa ? " qa" : "");
+  els.card.kind.textContent = chat ? "chatbot" : qa ? "Q&A assistant" : entry.kindLabel || "base model";
+  els.card.kind.className = "kind" + (tuned ? " qa" : "");
   els.card.arch.textContent = model.arch === "v1"
     ? `${c.n_layer} layers × ${c.n_head} heads, width ${c.n_embd}, GELU MLP ${fmtInt(4 * c.n_embd)}, ${c.block_size}-token context (learned positions, LayerNorm)`
     : `${c.n_layer} layers × ${c.n_head} heads, width ${c.n_embd}, SwiGLU ${fmtInt(c.mlp_hidden)}, ${c.block_size}-token context (RoPE, RMSNorm)`;
@@ -534,10 +544,16 @@ function applyModel(entry, m) {
   els.learnMistakes.textContent = entry.mistakes;
   els.learnSft.hidden = !qa;
   if (qa) els.learnSft.open = true;
+  els.learnChat.hidden = !chat;
+  if (chat) els.learnChat.open = true;
 
   renderPresets(entry);
-  els.qaMode.hidden = !qa;
-  if (qa) els.qaWrap.checked = true;
+  els.qaMode.hidden = !tuned;
+  if (tuned) els.qaWrap.checked = true;
+  els.qaWrap.parentElement.lastChild.textContent = chat ? " Chat format" : " Q&A format";
+  els.qaExplain.innerHTML = chat
+    ? "Your message is wrapped in the chat markers the model was fine-tuned on, and it stops at <code>&lt;|endoftext|&gt;</code> or the next <code>&lt;|user|&gt;</code>. Untick to send the raw prompt."
+    : "Your question is wrapped in the template the model was fine-tuned on, and it stops at <code>&lt;|endoftext|&gt;</code> or <code>### Question:</code>. Untick to send the raw prompt.";
   applyDefaults(entry.defaults);
   // Swap the prompt for this model's first preset, unless you wrote your own.
   const untouched = !prev || !els.prompt.value.trim() || prev.presets.some((p) => p.prompt === els.prompt.value);
@@ -545,6 +561,8 @@ function applyModel(entry, m) {
 
   // Fresh state: the stream, records and attention maps belong to the old model.
   model.reset();
+  owner = null;
+  setupChat(entry, m);
   Object.assign(S, { ids: [], promptLen: 0, records: [], pending: null, primedFor: null, selected: -1,
                      head: "avg", goneUpTo: 0, checkFrom: 0, docEnded: false });
   els.stream.innerHTML = `<p class="empty">Press Generate to start, or Next token to go one step at a time.</p>`;
@@ -573,7 +591,7 @@ let switching = 0;
 async function switchTo(id) {
   const entry = MODELS.find((e) => e.id === id && available.get(e.id)) || MODELS.find((e) => e.id === DEFAULT_MODEL);
   const ticket = ++switching;
-  await stopRunning();
+  await Promise.all([stopRunning(), stopChat()]);
   els.modelSelect.value = entry.id;
   els.go.disabled = els.step.disabled = true;
   els.loadNote.textContent = loaded.has(entry.id) ? "" : `Loading ${entry.name}…`;
@@ -595,18 +613,16 @@ async function switchTo(id) {
   }
 }
 
-// Which models are on the server? (v3 Pro is "coming soon" until web/model_v3_pro.json exists.)
+// Which models are on the server? A model is "coming soon" until web/<prefix>.json exists.
 async function probe() {
   await Promise.all(MODELS.map(async (e) => {
-    if (e.status === "dev") { available.set(e.id, false); return; }
     try {
       const r = await fetch(`web/${e.prefix}.json`, { method: "HEAD", cache: "no-cache" });
       available.set(e.id, r.ok);
     } catch { available.set(e.id, e.id === DEFAULT_MODEL); }
   }));
   els.modelSelect.textContent = "";
-  const groups = [["Models", MODELS.filter((e) => e.status !== "dev")],
-                  ["In development", MODELS.filter((e) => e.status === "dev")]];
+  const groups = [["Models", MODELS.filter((e) => !e.legacy)], ["Earlier models", MODELS.filter((e) => e.legacy)]];
   for (const [title, list] of groups) {
     if (!list.length) continue;
     const g = document.createElement("optgroup");
@@ -615,16 +631,229 @@ async function probe() {
       const o = document.createElement("option");
       o.value = e.id;
       o.disabled = !available.get(e.id);
-      o.textContent = e.label + (e.status === "dev" ? " (in development)" : o.disabled ? " (coming soon)" : "");
+      o.textContent = e.label + (o.disabled ? " (coming soon)" : "");
       g.append(o);
     }
     els.modelSelect.append(g);
   }
-  const soon = MODELS.filter((e) => !available.get(e.id) && e.status !== "dev");
+  const soon = MODELS.filter((e) => !available.get(e.id));
   els.badge.hidden = !soon.length;
   els.badge.textContent = soon.map((e) => `${e.name}: coming soon`).join(" · ");
-  els.badge.title = soon.length ? "Not uploaded yet. Train and export it with the steps in colab_setup.md." : "";
+  els.badge.title = soon.length ? "Not uploaded yet. Train and export it with the steps in colab_setup.md, then add web/<prefix>.json and .bin." : "";
 }
+
+// ---------------------------------------------------------------- chat (chat models: v5 Chat)
+// The conversation is one token stream in the model's KV cache:
+//   <|user|>\n{message}\n<|assistant|>\n{reply}\n<|user|>\n...
+// Each new message feeds only its own tokens; the reply is sampled until the model
+// writes <|endoftext|> or starts another turn. The end marker itself is not fed.
+const C = {
+  fed: [],          // token ids in the model's cache, oldest first
+  pending: null,    // model output after the last fed token
+  busy: false,
+  stopReq: false,
+  onIdle: null,
+  markers: null,    // {user, assistant, end} strings
+  endIds: new Set(),
+};
+const chatEls = {
+  modes: $("modes"), view: $("chat-view"), inspect: $("inspect-view"),
+  thread: $("thread"), welcome: $("welcome"), welcomeH: $("welcome-h"), welcomeP: $("welcome-p"), starters: $("starters"),
+  input: $("chat-input"), send: $("send"), stop: $("chat-stop"), settings: $("chat-settings"),
+  composer: $("composer"), meter: $("ctx-meter"), newChat: $("new-chat"), toInspector: $("to-inspector"),
+  temp: $("c-temp"), topk: $("c-topk"), topp: $("c-topp"), rep: $("c-rep"), len: $("c-len"),
+};
+const chatSettings = () => ({
+  temperature: +chatEls.temp.value, topK: +chatEls.topk.value, topP: +chatEls.topp.value,
+  repetitionPenalty: +chatEls.rep.value, maxNew: +chatEls.len.value,
+});
+const yieldUI = () => new Promise((r) => setTimeout(r, 0));
+
+// The chat markers: the export's chat block (v5 branch), a chat prompt_format, or the registry's.
+function chatMarkers(m, entry) {
+  if (m.meta.chat) return m.meta.chat;
+  const pf = m.meta.prompt_format;
+  if (pf && pf.template.includes("<|user|>")) return { user: "<|user|>", assistant: "<|assistant|>", end: pf.eos || "<|endoftext|>" };
+  return entry.chat;
+}
+function chatFormat(m, entry) {
+  const k = chatMarkers(m, entry);
+  return { template: `${k.user}\n{prompt}\n${k.assistant}\n`, stop: [k.user, k.assistant], eos: k.end };
+}
+
+function setMode(mode) {
+  const chatOn = current?.kind === "chat";
+  if (!chatOn) mode = "inspect";
+  for (const t of chatEls.modes.querySelectorAll("[role=tab]")) t.setAttribute("aria-selected", String(t.dataset.mode === mode));
+  chatEls.view.hidden = mode !== "chat";
+  chatEls.inspect.hidden = mode !== "inspect";
+  if (mode === "chat" && !chatEls.input.disabled) chatEls.input.focus();
+}
+
+function setupChat(entry, m) {
+  const chat = entry.kind === "chat";
+  Object.assign(C, { fed: [], pending: null, stopReq: false });
+  for (const el of chatEls.thread.querySelectorAll(".msg")) el.remove();
+  chatEls.welcome.hidden = false;
+  chatEls.modes.hidden = !chat;
+  if (!chat) { C.markers = null; C.endIds = new Set(); setMode("inspect"); return; }
+  C.markers = chatMarkers(m, entry);
+  C.endIds = new Set([C.markers.end, C.markers.user, C.markers.assistant].map((t) => m.tokenizer.specialId(t)).filter((i) => i !== undefined));
+  const ok = C.endIds.size > 0;
+  chatEls.welcomeH.textContent = `Hi! I’m ${entry.name}.`;
+  chatEls.welcomeP.textContent = ok ? (entry.welcome || "Say hello, or pick a starter below.")
+    : "This model was exported without chat markers, so only the token inspector is available.";
+  chatEls.starters.textContent = "";
+  for (const p of entry.presets) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = p.prompt; b.dataset.starter = p.prompt;
+    b.addEventListener("click", () => sendMessage(p.prompt));
+    chatEls.starters.append(b);
+  }
+  chatEls.input.placeholder = `Message ${entry.name}…`;
+  chatEls.input.disabled = chatEls.send.disabled = !ok;
+  const d = entry.defaults, set = (el, v) => { el.value = v; el.dispatchEvent(new Event("input")); };
+  set(chatEls.temp, d.temperature); set(chatEls.topk, d.topK); set(chatEls.topp, d.topP);
+  set(chatEls.rep, d.repetitionPenalty); set(chatEls.len, Math.min(d.maxNew, +chatEls.len.max));
+  if (matchMedia("(max-width: 1000px)").matches) chatEls.settings.open = false;   // phones: chat first
+  updateMeter();
+  setMode(ok ? "chat" : "inspect");
+}
+
+function bubble(role, text = "") {
+  chatEls.welcome.hidden = true;
+  const row = document.createElement("div");
+  row.className = `msg ${role}`;
+  const who = document.createElement("span");
+  who.className = "who";
+  who.textContent = role === "user" ? "You" : current.name;
+  const b = document.createElement("div");
+  b.className = "bubble";
+  b.textContent = text;
+  row.append(who, b);
+  chatEls.thread.append(row);
+  chatEls.thread.scrollTop = chatEls.thread.scrollHeight;
+  return b;
+}
+
+function updateMeter() {
+  const W = model.cfg.block_size, n = C.fed.length;
+  chatEls.meter.textContent = n <= W
+    ? `Context: ${fmtInt(n)} of ${fmtInt(W)} tokens`
+    : `Context: ${fmtInt(n)} tokens; the model sees the latest ${fmtInt(W)}, so the oldest messages have slid out of view`;
+  chatEls.meter.classList.toggle("full", n > W);
+}
+
+function setChatBusy(on) {
+  C.busy = on;
+  chatEls.send.disabled = on || !C.endIds.size;
+  chatEls.stop.hidden = !on;
+  chatEls.newChat.disabled = on;
+  chatEls.toInspector.disabled = on;
+  for (const b of chatEls.starters.querySelectorAll("button")) b.disabled = on;
+  if (!on && C.onIdle) { C.onIdle(); C.onIdle = null; }
+}
+
+function stopChat() {
+  if (!C.busy) return Promise.resolve();
+  C.stopReq = true;
+  return new Promise((r) => { C.onIdle = r; });
+}
+
+async function feed(ids) {
+  if (owner !== "chat") {            // the inspector used the model: rebuild the chat's cache
+    model.reset();
+    owner = "chat";
+    S.pending = null;                // and the inspector re-reads its prompt next time
+    const old = C.fed;
+    C.fed = [];
+    ids = [...old, ...ids];
+  }
+  for (let i = 0; i < ids.length; i++) {
+    C.pending = model.step(ids[i]);
+    C.fed.push(ids[i]);
+    if (i % 16 === 15) await yieldUI();
+  }
+}
+
+async function sendMessage(text) {
+  text = text.trim().replace(/<\|/g, "< |");      // typed text can't fake a chat marker
+  if (!text || C.busy || S.running || !model || !C.endIds.size) return;
+  const m = model;
+  setChatBusy(true);
+  C.stopReq = false;
+  bubble("user", text);
+  const out = bubble("assistant");
+  out.classList.add("thinking");
+  try {
+    const last = C.fed.length ? tok.vocab[C.fed[C.fed.length - 1]] : "\n";
+    const seg = (last.endsWith("\n") ? "" : "\n") + `${C.markers.user}\n${text}\n${C.markers.assistant}\n`;
+    await feed(tok.encode(seg));
+    out.classList.remove("thinking");
+    out.classList.add("typing");
+    const cfg = chatSettings(), W = model.cfg.block_size, reply = [];
+    let ended = false;
+    for (let n = 0; n < cfg.maxNew && !C.stopReq && model === m; n++) {
+      const s = sample(C.pending.logits, C.fed.slice(-W), cfg);
+      if (C.endIds.has(s.id)) { ended = true; break; }
+      reply.push(s.id);
+      await feed([s.id]);
+      out.textContent = tok.decode(reply).trim();
+      if (n % 2 === 1) { chatEls.thread.scrollTop = chatEls.thread.scrollHeight; updateMeter(); await yieldUI(); }
+    }
+    out.textContent = tok.decode(reply).trim() || "(no reply; try asking again)";
+    if (!ended) {
+      const note = document.createElement("span");
+      note.className = "cut-note";
+      note.textContent = C.stopReq ? " (stopped)" : " (reached the reply length limit)";
+      out.append(note);
+    }
+  } finally {
+    out.classList.remove("thinking", "typing");
+    chatEls.thread.scrollTop = chatEls.thread.scrollHeight;
+    updateMeter();
+    setChatBusy(false);
+    if (!chatEls.view.hidden) chatEls.input.focus();
+  }
+}
+
+function newChat() {
+  if (C.busy) return;
+  Object.assign(C, { fed: [], pending: null });
+  if (owner === "chat") { model.reset(); owner = null; }
+  for (const el of chatEls.thread.querySelectorAll(".msg")) el.remove();
+  chatEls.welcome.hidden = false;
+  updateMeter();
+  chatEls.input.focus();
+}
+
+function autoGrow() {
+  chatEls.input.style.height = "auto";
+  chatEls.input.style.height = Math.min(chatEls.input.scrollHeight + 2, 200) + "px";
+}
+chatEls.composer.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = chatEls.input.value;
+  if (!text.trim() || C.busy) return;
+  chatEls.input.value = "";
+  autoGrow();
+  sendMessage(text);
+});
+chatEls.input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatEls.composer.requestSubmit(); }
+});
+chatEls.input.addEventListener("input", autoGrow);
+chatEls.stop.addEventListener("click", () => { C.stopReq = true; });
+chatEls.newChat.addEventListener("click", newChat);
+chatEls.toInspector.addEventListener("click", () => {
+  if (C.fed.length) {
+    els.prompt.value = tok.decode(C.fed.slice(-model.cfg.block_size));
+    els.qaWrap.checked = false;                     // the conversation already carries its markers
+    renderPromptChips();
+  }
+  setMode("inspect");
+});
+for (const t of chatEls.modes.querySelectorAll("[role=tab]")) t.addEventListener("click", () => setMode(t.dataset.mode));
 
 // ---------------------------------------------------------------- wiring
 els.go.addEventListener("click", () => run());
@@ -643,6 +872,11 @@ bindOut(els.topk, els.topkOut, (v) => (v === 0 ? "off" : v));
 bindOut(els.topp, els.toppOut, (v) => (v >= 1 ? "off" : v.toFixed(2)));
 bindOut(els.rep, els.repOut, (v) => (v === 1 ? "off" : v.toFixed(2)));
 bindOut(els.len, els.lenOut, (v) => v);
+bindOut(chatEls.temp, $("c-temp-out"), (v) => v.toFixed(2));
+bindOut(chatEls.topk, $("c-topk-out"), (v) => (v === 0 ? "off" : v));
+bindOut(chatEls.topp, $("c-topp-out"), (v) => (v >= 1 ? "off" : v.toFixed(2)));
+bindOut(chatEls.rep, $("c-rep-out"), (v) => (v === 1 ? "off" : v.toFixed(2)));
+bindOut(chatEls.len, $("c-len-out"), (v) => v);
 
 // ---------------------------------------------------------------- boot
 (async () => {
