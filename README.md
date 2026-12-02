@@ -4,9 +4,9 @@ A small transformer language model in PyTorch, with a hand-written BPE tokenizer
 trained from scratch on Python code and writing about Python, and runnable
 entirely in the browser.
 
-The website runs **v3**: 15.8M parameters, trained on 36 MB of Python code and
-documentation on a free Colab T4 GPU in about 32 minutes, reaching validation
-perplexity 12.6. Training instructions are in [`colab_setup.md`](colab_setup.md).
+The website runs **v3_plus**: the 15.8M-parameter v3 model trained longer on 36 MB
+of Python code and documentation on a free Colab T4 GPU, reaching validation loss
+2.502 (perplexity 12.2). Training instructions are in [`colab_setup.md`](colab_setup.md).
 
 **Try it in your browser:** https://knggoldeneye.github.io/mini-gpt/
 
@@ -26,7 +26,7 @@ prompt and watch it write one token at a time, then click any token to see:
 | `prepare_data.py` | Downloads 42 pinned, permissively licensed sources and builds `data/train.txt` / `data/val.txt`: ~36 MB, de-duplicated, half code and half prose |
 | `bpe.py` | Byte-pair-encoding subword tokenizer, from scratch (4,096 merges, vocab 4,192) |
 | `model.py` | GPT with RoPE, RMSNorm, SwiGLU, tied embeddings, 512-token context |
-| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; CUDA float16 mixed precision |
+| `train.py` | AdamW, warmup + cosine LR, gradient clipping, val perplexity, early stopping, `--resume`; float16 mixed precision on CUDA, bfloat16 on TPU |
 | `runtime.py` | Shared data/output paths (flags or environment variables) and device auto-detection |
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty |
 | `export_web.py` | Quantises the checkpoint to int8 (`web/model.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
@@ -37,7 +37,7 @@ prompt and watch it write one token at a time, then click any token to see:
 
 ### Models
 
-| | v2 | v3 (on the website, code default) |
+| | v2 | v3 / v3_plus (on the website, code default) |
 |---|---|---|
 | Parameters | 5.87M | 15.77M |
 | Layers / heads / width | 6 / 6 / 288 | 8 / 8 / 384 |
@@ -88,12 +88,12 @@ defaults to the repository's own folders:
 |---|---|---|---|
 | training data | `--data_dir` | `MINI_GPT_DATA_DIR` | `data/` |
 | checkpoints, tokenizer, logs | `--out_dir` | `MINI_GPT_OUT_DIR` | `checkpoints/` |
-| device | `--device` | `MINI_GPT_DEVICE` | auto: CUDA, then MPS, then CPU |
+| device | `--device` | `MINI_GPT_DEVICE` | auto: CUDA, then TPU (PyTorch/XLA or native `tpu`), then MPS, then CPU |
 
 `train.py` writes `model.pt` (best), `last.pt` (every `--save_every` steps, with
 optimizer state), `final.pt`, `tokenizer.json` and `losses.csv` to the output
 folder as it goes, each saved atomically. On CUDA it trains in float16 mixed
-precision.
+precision, and on a TPU in bfloat16.
 
 To train on a free Colab T4 GPU with everything saved to Google Drive, follow
 [`colab_setup.md`](colab_setup.md).
@@ -118,31 +118,40 @@ Then open http://localhost:8000.
 
 ## Results
 
-### v3 (live)
+### v3_plus (live)
 
-Trained on a Colab T4 GPU: 6,000 steps at batch size 32 and a 512-token context
-from the start (`--short_frac 0`), 300 warmup steps, 1,891 seconds (about 32
-minutes), about 98M tokens or 9.6 passes over the 10.2M training tokens.
+The v3 architecture and data, trained on a Colab T4 GPU with a lower peak
+learning rate for longer: `--lr 6e-4 --iters 9000 --warmup 400`, batch size 32,
+512-token context. The best checkpoint (step 8,700, validation loss 2.502,
+perplexity 12.2) is the one on the website.
 
-| | v2 (Colab T4) | v3 (Colab T4) |
-|---|---|---|
-| Parameters | 5.9M | 15.8M |
-| Training text | 6 MB | 36 MB |
-| Steps | 2,900 | 6,000 |
-| Best validation loss (own tokenizer and validation set) | 3.186 | **2.530** |
-| Validation perplexity (own tokenizer and validation set) | 24.2 | **12.6** |
-| **Bits per character on the same text** (300K characters of v3 validation text) | 1.616 | **1.010** |
-| Browser weights (int8) | 6.0 MB | 15.9 MB |
-| Generation speed in Node (one CPU core) | ~65 tokens/s | ~23 tokens/s |
+The earlier v3 run used the default `--lr 1e-3` for 6,000 steps (300 warmup steps,
+1,891 seconds, about 32 minutes; about 98M tokens, or 9.6 passes over the 10.2M
+training tokens).
 
-Bits per character is the fair comparison, because the two models use different
-tokenizers and validation sets: v3 needs 37% fewer bits to predict the same
-text. Part of that gap comes from the data, since v2 never saw the library code
-and documentation v3 was trained on. Both numbers were measured on the exact
-int8 weights the website serves.
+| | v2 (Colab T4) | v3 (Colab T4) | v3_plus (Colab T4, live) |
+|---|---|---|---|
+| Parameters | 5.9M | 15.8M | 15.8M |
+| Training text | 6 MB | 36 MB | 36 MB |
+| Peak learning rate | not recorded | 1e-3 | 6e-4 |
+| Planned steps | not recorded | 6,000 | 9,000 |
+| Best step | 2,900 | 6,000 | 8,700 |
+| Best validation loss (own tokenizer and validation set) | 3.186 | 2.530 | **2.502** |
+| Validation perplexity (own tokenizer and validation set) | 24.2 | 12.6 | **12.2** |
+| **Bits per character on the same text** (300K characters of v3 validation text) | 1.616 | 1.010 | **0.997** |
+| Browser weights (int8) | 6.0 MB | 15.9 MB | 15.9 MB |
+| Generation speed in Node (one CPU core) | ~65 tokens/s | ~23 tokens/s | ~23 tokens/s |
 
-The JavaScript engine matches PyTorch on the live v3 weights to within 1.4e-5
-on the logits (`python tests/make_ref.py tests/ref.json --web web && node
+Bits per character is the fair comparison across versions, because v2 uses a
+different tokenizer and validation set. v3_plus needs 1.3% fewer bits than v3
+and 38% fewer than v2 to predict the same text. Most of the gap to v2 comes from
+the bigger model and data (v2 never saw the library code and documentation v3
+was trained on); the step from v3 to v3_plus comes from the longer,
+lower-learning-rate schedule. All three numbers were measured on the exact int8
+weights each version served on the website.
+
+The JavaScript engine matches PyTorch on the live v3_plus weights to within
+1.6e-5 on the logits (`python tests/make_ref.py tests/ref.json --web web && node
 tests/parity.mjs tests/ref.json web`).
 
 What improved, from the preset prompts: classes hang together across methods
