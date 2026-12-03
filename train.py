@@ -68,6 +68,8 @@ p.add_argument("--short_frac", type=float, default=None,
                help="fraction of steps at --short_block; 0 trains at full context throughout (pre/ft: 0.7 / 0)")
 p.add_argument("--finetune", default=None, metavar="CKPT",
                help="supervised fine-tuning: start from this checkpoint (a model.pt, or the folder holding it)")
+p.add_argument("--loss_on", choices=["all", "assistant"], default="all",
+               help="assistant: learn only the replies inside <|assistant|> ... <|endoftext|> (chat data)")
 p.add_argument("--tokenizer", default=None,
                help="reuse this tokenizer.json (or a folder holding one) instead of training a new one; "
                     "default: <data_dir>/tokenizer.json if present. With --finetune: the base model's "
@@ -183,6 +185,16 @@ if tok.eos_id is not None and EOS in markers:
 print(f"vocab {len(tok)} | train {len(train_ids):,} tokens ({len(train_text) / max(1, len(train_ids)):.2f} chars/token)"
       f" | val {len(val_ids):,} tokens")
 
+# --loss_on assistant: targets outside the assistant replies are ignored (-100) by the loss
+if args.loss_on == "assistant":
+    asst_id, end_id = tok.stoi[custom_data.ASSISTANT], tok.stoi[custom_data.END]
+    train_mask = torch.tensor(custom_data.assistant_mask(train_ids.tolist(), asst_id, end_id))
+    val_mask = torch.tensor(custom_data.assistant_mask(val_ids.tolist(), asst_id, end_id))
+    print(f"loss on assistant replies: {int(train_mask.sum()):,} of {len(train_ids):,} train tokens, "
+          f"{int(val_mask.sum()):,} of {len(val_ids):,} val tokens")
+else:
+    train_mask = val_mask = None
+
 B, T = args.batch_size, args.block_size
 # fixed, evenly spaced validation windows: the same text is scored at every eval
 custom_data.check_lengths(len(train_ids), len(val_ids), T)
@@ -196,6 +208,8 @@ def get_batch(t=T):
     ix = torch.randint(len(train_ids) - t - 1, (b,))
     x = torch.stack([train_ids[i:i + t] for i in ix])
     y = torch.stack([train_ids[i + 1:i + t + 1] for i in ix])
+    if train_mask is not None:
+        y = y.masked_fill(~torch.stack([train_mask[i + 1:i + t + 1] for i in ix]), -100)
     if dev.type == "cuda":
         return x.pin_memory().to(dev, non_blocking=True), y.pin_memory().to(dev, non_blocking=True)
     return x.to(dev), y.to(dev)
@@ -212,7 +226,10 @@ def evaluate(model):
         for k in range(0, len(val_starts), B):
             s = val_starts[k:k + B]
             x = torch.stack([val_ids[i:i + T] for i in s]).to(dev)
-            y = torch.stack([val_ids[i + 1:i + T + 1] for i in s]).to(dev)
+            y = torch.stack([val_ids[i + 1:i + T + 1] for i in s])
+            if val_mask is not None:
+                y = y.masked_fill(~torch.stack([val_mask[i + 1:i + T + 1] for i in s]), -100)
+            y = y.to(dev)
             tot += model(x, y)[1].item() * len(s)
         tr = sum(model(*get_batch())[1].item() for _ in range(8)) / 8
     model.train()

@@ -88,6 +88,22 @@ def markers_in(*texts):
     return [m for m in CHAT_MARKERS if any(m in t for t in texts)]
 
 
+def assistant_mask(ids, asst_id, end_id):
+    """Bool list, one per token: True for tokens inside an assistant reply, counting the
+    <|endoftext|> that ends it. The <|assistant|> marker itself is False. Used with
+    train.py --loss_on assistant, so only the replies are learned."""
+    mask, inside = [False] * len(ids), False
+    for j, t in enumerate(ids):
+        if t == asst_id:
+            inside = True
+        elif t == end_id:
+            mask[j] = inside
+            inside = False
+        else:
+            mask[j] = inside
+    return mask
+
+
 def strip_markers(text, markers):
     """Text with the markers replaced by newlines, for learning BPE merges around them."""
     for m in markers:
