@@ -28,6 +28,7 @@ the default:
 | v3 Pro Max — 15.8M Enhanced Q&A | `web/model_v3_pro_max.*` | coming soon (v3 Pro + miniGPT Studio data via `prepare_sft.py --extra_dir`) |
 | v4 — 35.6M Python Logic | `web/model_v4.*` | live, step 9,900 (best checkpoint), validation loss 2.532 (perplexity 12.58) on held-out pre-training text |
 | v5 Chat — 35.6M Everyday Chatbot | `web/model_v5_chat.*` | live, step 1,000 (best checkpoint), chat validation loss 2.824 (perplexity 16.84) on assistant replies |
+| v5 Chat Pro — 35.6M Search Chatbot | `web/model_v5_chat_pro.*`, `web/search_index.json` | live, v5 Chat fine-tuned on chat and search data, step 800, validation loss 2.152 (perplexity 8.60) on assistant replies; 23/40 on the test prompts vs 12/40 for v5 Chat |
 | v3, v2, v1 | `web/model_v3.*`, `web/model_v2.*`, `web/model_v1.*` | earlier models |
 
 A model is listed as "coming soon" until its `.json` and `.bin` are uploaded to
@@ -315,6 +316,27 @@ guide.
 It learns the shape of Python well and uses library APIs more convincingly than
 v3, but it is still a pattern-matcher: code can look right and still compute the
 wrong thing.
+
+### v5 Chat Pro (live)
+
+v5 Chat fine-tuned again, from its step-1,000 checkpoint, on 18,502 chat
+conversations and 3,736 search examples. Each search example is a question with three
+numbered passages (the answer's article and two random ones) and an answer that is the
+article's first sentence. `prepare_chat_sft.py`, `prepare_search_index.py` and
+`prepare_search_sft.py` build the data, and `train.py --loss_on assistant` learns only
+the replies. Trained on a Colab T4: best checkpoint step 800, validation loss 2.152
+(perplexity 8.60) on assistant replies. The validation set differs from v5 Chat's,
+so the two losses aren't comparable.
+
+On the 40 prompts in `tests/chat_eval.json`, scored by the presence of an expected word
+(`tests/chat_eval.py`), v5 Chat Pro gets 23/40 and v5 Chat gets 12/40: facts from memory
+4/15 vs 2/15, chat 10/10 vs 7/10, and search with the gold passage given 9/15 vs 3/15.
+The browser engine matches PyTorch to 1.4e-5 on the logits.
+
+The page searches `web/search_index.json` with BM25 when Search is on. That index holds
+12,000 randomly chosen openings from Simple English Wikipedia (the text is CC BY-SA 3.0,
+from `wikimedia/wikipedia` 20231101.simple), so many articles are missing and retrieval
+can return unrelated passages. The page also works out simple arithmetic itself.
 
 ### v5 Chat (live)
 

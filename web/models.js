@@ -124,6 +124,29 @@ export const MODELS = [
     chat: { user: "<|user|>", assistant: "<|assistant|>", end: "<|endoftext|>" },
   },
   {
+    id: "v5_chat_pro",
+    prefix: "model_v5_chat_pro",
+    name: "v5 Chat Pro",
+    label: "v5 Chat Pro — 35.6M Search Chatbot",
+    kind: "chat",                      // multi-turn chat bubbles; <|user|> / <|assistant|> / <|endoftext|>
+    search: true,                      // the Search option appears: passages from Simple Wikipedia go to the model
+    tagline: "The same 35.6-million-parameter chatbot, fine-tuned further on everyday chat and on questions answered from Simple Wikipedia passages. Turn on Search and it reads the closest passages before answering. Simple arithmetic is always worked out by the page.",
+    data: "Continued from v5 Chat: 18,502 training conversations (OpenAssistant 2, Dolly and everyday conversations) and 3,736 search examples built from 12,000 Simple English Wikipedia openings (text from Simple English Wikipedia, CC BY-SA 3.0).",
+    training: "Fine-tuned from the v5 Chat checkpoint (step 1,000) with the loss counted on the assistant’s replies only, learning rate 1e-4 decaying to 1e-5, early stopping. The best checkpoint is step 800.",
+    valNote: "on held-out assistant replies (a different validation set from v5 Chat, so the numbers are not directly comparable)",
+    mistakes: "Search only helps when the right passage is found, and the passages are short openings, so it can miss. It still makes up facts it hasn’t been given, and the page only works out simple arithmetic.",
+    welcome: "Ask me something, or turn on Search for answers from Simple Wikipedia. I’m small, so double-check anything important.",
+    presets: [
+      { label: "Capital of Australia", prompt: "What is the capital of Australia?" },
+      { label: "Mount Everest", prompt: "How high is Mount Everest?" },
+      { label: "Photosynthesis", prompt: "What does photosynthesis do?" },
+      { label: "12 × 7", prompt: "What is 12 * 7?" },
+      { label: "Hi!", prompt: "Hi! What can we talk about?" },
+    ],
+    defaults: { temperature: 0.7, topK: 40, topP: 0.9, repetitionPenalty: 1.1, maxNew: 300 },
+    chat: { user: "<|user|>", assistant: "<|assistant|>", end: "<|endoftext|>" },
+  },
+  {
     id: "v3",
     legacy: true,                      // listed under "Earlier models"
     prefix: "model_v3",
