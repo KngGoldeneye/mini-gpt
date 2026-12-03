@@ -1,0 +1,436 @@
+{
+ "version": 1,
+ "note": "40 prompts: facts from the model's memory, chat, and search (gold passage given). Scored by containment of any expected word.",
+ "items": [
+  {
+   "kind": "fact",
+   "question": "What is the capital of Japan?",
+   "expect": [
+    "tokyo"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the largest planet in the solar system?",
+   "expect": [
+    "jupiter"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the chemical symbol for gold?",
+   "expect": [
+    "au"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "Who wrote Romeo and Juliet?",
+   "expect": [
+    "shakespeare"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the capital of Canada?",
+   "expect": [
+    "ottawa"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "At what temperature does water freeze in Celsius?",
+   "expect": [
+    "0",
+    "zero"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "Who painted the Mona Lisa?",
+   "expect": [
+    "leonardo",
+    "vinci"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What language is spoken in Brazil?",
+   "expect": [
+    "portuguese"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "Who was the first president of the United States?",
+   "expect": [
+    "washington"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the largest mammal?",
+   "expect": [
+    "whale"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the fastest land animal?",
+   "expect": [
+    "cheetah"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What do bees make?",
+   "expect": [
+    "honey"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the capital of France?",
+   "expect": [
+    "paris"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What gas do plants take in from the air?",
+   "expect": [
+    "carbon",
+    "co2",
+    "co₂"
+   ]
+  },
+  {
+   "kind": "fact",
+   "question": "What is the boiling point of water in Celsius?",
+   "expect": [
+    "100",
+    "hundred"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "Hi, how are you?",
+   "expect": [
+    "hi",
+    "hello",
+    "good",
+    "well",
+    "doing"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "Good morning!",
+   "expect": [
+    "morning",
+    "hello",
+    "hi",
+    "hope"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "Thank you!",
+   "expect": [
+    "welcome",
+    "glad",
+    "anytime",
+    "pleasure",
+    "happy"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "I'm feeling tired today.",
+   "expect": [
+    "rest",
+    "sleep",
+    "tired",
+    "water",
+    "break",
+    "nap"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "Recommend a book.",
+   "expect": [
+    "book",
+    "read",
+    "novel",
+    "story"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "Give me a tip for studying.",
+   "expect": [
+    "study",
+    "break",
+    "practice",
+    "schedule",
+    "notes",
+    "focus"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "What should I cook tonight?",
+   "expect": [
+    "recipe",
+    "pasta",
+    "cook",
+    "try",
+    "idea",
+    "rice",
+    "soup",
+    "egg"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "Can you help me write a short note to a friend?",
+   "expect": [
+    "sure",
+    "note",
+    "help",
+    "dear",
+    "friend"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "What's a good hobby?",
+   "expect": [
+    "read",
+    "walk",
+    "music",
+    "paint",
+    "hobby",
+    "garden",
+    "draw",
+    "play",
+    "cook"
+   ]
+  },
+  {
+   "kind": "chat",
+   "question": "How do I stay focused?",
+   "expect": [
+    "focus",
+    "break",
+    "task",
+    "distraction",
+    "phone",
+    "time"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What is the capital of Australia?",
+   "passages": [
+    {
+     "title": "Canberra",
+     "text": "Canberra is the capital city of Australia."
+    }
+   ],
+   "expect": [
+    "canberra"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "How high is Mount Everest?",
+   "passages": [
+    {
+     "title": "Mount Everest",
+     "text": "Mount Everest is the highest mountain above sea level, at about 8,849 metres."
+    }
+   ],
+   "expect": [
+    "8,849",
+    "8849",
+    "highest"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What does photosynthesis do?",
+   "passages": [
+    {
+     "title": "Photosynthesis",
+     "text": "Photosynthesis is the process plants use to turn light, water and carbon dioxide into sugar and oxygen."
+    }
+   ],
+   "expect": [
+    "sugar",
+    "glucose",
+    "oxygen"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "Which sea does the Nile flow into?",
+   "passages": [
+    {
+     "title": "Nile",
+     "text": "The Nile is a river in Africa that flows north into the Mediterranean Sea."
+    }
+   ],
+   "expect": [
+    "mediterranean"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "Where is the Amazon river?",
+   "passages": [
+    {
+     "title": "Amazon River",
+     "text": "The Amazon River is the largest river by discharge in the world and flows through South America."
+    }
+   ],
+   "expect": [
+    "south america"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "Which planet is fourth from the Sun?",
+   "passages": [
+    {
+     "title": "Mars",
+     "text": "Mars is the fourth planet from the Sun and is often called the Red Planet."
+    }
+   ],
+   "expect": [
+    "mars"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "Who created the Python programming language?",
+   "passages": [
+    {
+     "title": "Python (programming language)",
+     "text": "Python was created by Guido van Rossum and first released in 1991."
+    }
+   ],
+   "expect": [
+    "guido",
+    "van rossum"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What is the largest ocean?",
+   "passages": [
+    {
+     "title": "Pacific Ocean",
+     "text": "The Pacific Ocean is the largest and deepest of Earth's oceans."
+    }
+   ],
+   "expect": [
+    "pacific"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "Who developed the theory of relativity?",
+   "passages": [
+    {
+     "title": "Albert Einstein",
+     "text": "Albert Einstein developed the theory of relativity, one of the two pillars of modern physics."
+    }
+   ],
+   "expect": [
+    "einstein"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What organ pumps blood through the body?",
+   "passages": [
+    {
+     "title": "Heart",
+     "text": "The heart is a muscular organ that pumps blood through the blood vessels of the body."
+    }
+   ],
+   "expect": [
+    "heart"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What is the Great Wall?",
+   "passages": [
+    {
+     "title": "Great Wall of China",
+     "text": "The Great Wall of China is a series of fortifications built across northern China."
+    }
+   ],
+   "expect": [
+    "china",
+    "fortification",
+    "wall"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What do honey bees produce?",
+   "passages": [
+    {
+     "title": "Honey bee",
+     "text": "Honey bees produce honey and beeswax, and live in colonies."
+    }
+   ],
+   "expect": [
+    "honey"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What do humans need to breathe?",
+   "passages": [
+    {
+     "title": "Human respiration",
+     "text": "Human respiration takes in oxygen from the air and releases carbon dioxide."
+    }
+   ],
+   "expect": [
+    "oxygen"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What is the capital of Japan?",
+   "passages": [
+    {
+     "title": "Tokyo",
+     "text": "Tokyo is the capital and largest city of Japan."
+    }
+   ],
+   "expect": [
+    "tokyo"
+   ]
+  },
+  {
+   "kind": "search",
+   "question": "What is the largest planet?",
+   "passages": [
+    {
+     "title": "Jupiter",
+     "text": "Jupiter is the largest planet in the Solar System and is a gas giant."
+    }
+   ],
+   "expect": [
+    "jupiter"
+   ]
+  }
+ ]
+}
