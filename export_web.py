@@ -116,7 +116,10 @@ if __name__ == "__main__":
     elif "<|endoftext|>" in specials:          # fine-tuned Q&A model: how to prompt it
         meta["prompt_format"] = {"template": "### Question:\n{prompt}\n\n### Answer:\n",
                                  "stop": ["### Question:"], "eos": "<|endoftext|>"}
-    if ck["config"]["vocab_size"] != len(tok["base_chars"]) + len(tok["merges"]) + len(specials):
+    # a special that is already a merge (the chat markers in v5) reuses its id: count it once
+    merged = {"".join(m) for m in tok["merges"]}
+    n_vocab = len(tok["base_chars"]) + len(tok["merges"]) + sum(1 for s in specials if s not in merged)
+    if ck["config"]["vocab_size"] != n_vocab:
         raise SystemExit(f"{tok_path} doesn't match the checkpoint's vocabulary ({ck['config']['vocab_size']} tokens)")
     json_path, bin_path = (os.path.join(WEB, a.prefix + ext) for ext in (".json", ".bin"))
     json.dump(meta, open(json_path, "w"))
