@@ -52,13 +52,17 @@ def example(rng, docs, i):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chat_dir", default="data_chat")
-    ap.add_argument("--index", default="web/search_index.json")
+    ap.add_argument("--index", default="web/search_index.json.gz")
     ap.add_argument("--out_dir", default="data_pro")
     ap.add_argument("--n", type=int, default=4000, help="search examples")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 
-    docs = json.loads(Path(a.index).read_text(encoding="utf-8"))["docs"]
+    import gzip
+    raw = Path(a.index).read_bytes()
+    if a.index.endswith(".gz"):
+        raw = gzip.decompress(raw)
+    docs = json.loads(raw.decode("utf-8"))["docs"]
     rng = random.Random(a.seed)
     picks = rng.sample(range(len(docs)), min(a.n, len(docs)))
     search = [e for e in (example(rng, docs, i) for i in picks) if e]

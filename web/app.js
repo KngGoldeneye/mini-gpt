@@ -668,7 +668,7 @@ const chatEls = {
 // The search index is fetched on the first search, then kept.
 let searchIdx = null, searchLoad = null;
 const getSearchIndex = () => searchIdx ? Promise.resolve(searchIdx)
-  : (searchLoad ||= loadSearchIndex("web/search_index.json").then((i) => (searchIdx = i)));
+  : (searchLoad ||= loadSearchIndex("web/search_index.json.gz").then((i) => (searchIdx = i)));
 const srcDiv = (text) => {
   const el = document.createElement("div");
   el.className = "src-note";

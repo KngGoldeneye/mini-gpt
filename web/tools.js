@@ -67,10 +67,18 @@ export class SearchIndex {
   }
 }
 
+// A .gz index is gzip-compressed on the server and decompressed here, in the browser.
 export async function loadSearchIndex(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`search index: HTTP ${r.status}`);
-  return new SearchIndex((await r.json()).docs);
+  let text;
+  if (url.endsWith(".gz")) {
+    const plain = r.body.pipeThrough(new DecompressionStream("gzip"));
+    text = await new Response(plain).text();
+  } else {
+    text = await r.text();
+  }
+  return new SearchIndex(JSON.parse(text).docs);
 }
 
 export const SEARCH_PREFIX = "Use these sources to answer.";
