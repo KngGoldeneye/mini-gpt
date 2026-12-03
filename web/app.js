@@ -1,5 +1,6 @@
 import { GPT, sample } from "./gpt.js";
 import { MODELS, DEFAULT_MODEL } from "./models.js";
+import { calculate, loadSearchIndex, searchPrompt } from "./tools.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -662,6 +663,17 @@ const chatEls = {
   input: $("chat-input"), send: $("send"), stop: $("chat-stop"), settings: $("chat-settings"),
   composer: $("composer"), meter: $("ctx-meter"), newChat: $("new-chat"), toInspector: $("to-inspector"),
   temp: $("c-temp"), topk: $("c-topk"), topp: $("c-topp"), rep: $("c-rep"), len: $("c-len"),
+  searchRow: $("c-search-row"), searchBox: $("c-search"),
+};
+// The search index is fetched on the first search, then kept.
+let searchIdx = null, searchLoad = null;
+const getSearchIndex = () => searchIdx ? Promise.resolve(searchIdx)
+  : (searchLoad ||= loadSearchIndex("web/search_index.json").then((i) => (searchIdx = i)));
+const srcDiv = (text) => {
+  const el = document.createElement("div");
+  el.className = "src-note";
+  el.textContent = text;
+  return el;
 };
 const chatSettings = () => ({
   temperature: +chatEls.temp.value, topK: +chatEls.topk.value, topP: +chatEls.topp.value,
@@ -697,6 +709,8 @@ function setupChat(entry, m) {
   chatEls.welcome.hidden = false;
   chatEls.modes.hidden = !chat;
   if (!chat) { C.markers = null; C.endIds = new Set(); setMode("inspect"); return; }
+  chatEls.searchRow.hidden = !entry.search;      // search only for models trained on search examples
+  if (!entry.search) chatEls.searchBox.checked = false;
   C.markers = chatMarkers(m, entry);
   C.endIds = new Set([C.markers.end, C.markers.user, C.markers.assistant].map((t) => m.tokenizer.specialId(t)).filter((i) => i !== undefined));
   const ok = C.endIds.size > 0;
@@ -785,10 +799,35 @@ async function sendMessage(text) {
   bubble("user", text);
   const out = bubble("assistant");
   out.classList.add("thinking");
+  let srcNote = "";
   try {
     const last = C.fed.length ? tok.vocab[C.fed[C.fed.length - 1]] : "\n";
-    const seg = (last.endsWith("\n") ? "" : "\n") + `${C.markers.user}\n${text}\n${C.markers.assistant}\n`;
-    await feed(tok.encode(seg));
+    const lead = last.endsWith("\n") ? "" : "\n";
+    const calc = calculate(text);
+    if (calc) {                                   // arithmetic is worked out by the page
+      const sentence = `${calc.expr} = ${calc.value}`;
+      out.classList.remove("thinking");
+      out.textContent = sentence;
+      out.append(srcDiv("worked out by the calculator"));
+      // the exchange still goes into the model's context, so follow-up questions make sense
+      await feed(tok.encode(`${lead}${C.markers.user}\n${text}\n${C.markers.assistant}\n${sentence}\n${C.markers.end}\n`));
+      return;
+    }
+    let modelText = text;
+    if (chatEls.searchBox.checked && !chatEls.searchRow.hidden) {
+      try {
+        const hits = (await getSearchIndex()).search(text, 3);
+        if (hits.length) {
+          modelText = searchPrompt(text, hits);
+          srcNote = "sources: " + hits.map((h) => h.title).join("; ");
+        } else {
+          srcNote = "no sources found; answering from memory";
+        }
+      } catch (e) {
+        srcNote = `search unavailable (${e.message})`;
+      }
+    }
+    await feed(tok.encode(`${lead}${C.markers.user}\n${modelText}\n${C.markers.assistant}\n`));
     out.classList.remove("thinking");
     out.classList.add("typing");
     const cfg = chatSettings(), W = model.cfg.block_size, reply = [];
@@ -802,6 +841,7 @@ async function sendMessage(text) {
       if (n % 2 === 1) { chatEls.thread.scrollTop = chatEls.thread.scrollHeight; updateMeter(); await yieldUI(); }
     }
     out.textContent = tok.decode(reply).trim() || "(no reply; try asking again)";
+    if (srcNote) out.append(srcDiv(srcNote));
     if (!ended) {
       const note = document.createElement("span");
       note.className = "cut-note";

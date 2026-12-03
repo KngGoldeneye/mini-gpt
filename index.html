@@ -96,6 +96,10 @@
             <span>Longest reply <output id="c-len-out">300</output> tokens</span>
             <input type="range" id="c-len" min="20" max="600" step="10" value="300">
           </label>
+          <label id="c-search-row" hidden>
+            <span><input type="checkbox" id="c-search"> Search Simple Wikipedia</span>
+            <small>Finds the passages closest to your question and gives them to the model. Arithmetic is always worked out by the page.</small>
+          </label>
         </div>
       </details>
       <p class="hint side-note">The whole conversation is fed to the model as one text, with <code>&lt;|user|&gt;</code> and <code>&lt;|assistant|&gt;</code> markers between turns. A reply ends when the model writes <code>&lt;|endoftext|&gt;</code> or starts the next <code>&lt;|user|&gt;</code> turn. Once the chat passes <span data-fill="block_size">1,024</span> tokens, the oldest messages slide out of view.</p>

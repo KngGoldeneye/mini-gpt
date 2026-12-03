@@ -312,6 +312,7 @@ code, pre, .chips, .stream { font-variant-ligatures: none; }   /* keep <|user|> 
 .bubble.typing::after { content: "\258d"; color: var(--cobalt); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .cut-note { color: var(--slate); font-size: .82rem; font-style: italic; }
+.src-note { color: var(--slate); font-size: .8rem; margin-top: 6px; }
 .composer { display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { min-height: 46px; max-height: 200px; resize: none; font: 400 1rem/1.45 var(--sans); padding: 11px 14px; }
 .composer button { border-radius: var(--radius-m); padding: 11px 20px; font-weight: 600; cursor: pointer; border: 1px solid var(--rule); background: var(--sheet); }
