@@ -16,3 +16,6 @@ data/val.txt
 # fine-tuning (v3 Pro)
 data_sft/
 checkpoints_pro/
+
+# Scratch copy of third-party LemAI web code, not part of the project
+scratch_lemhand/
