@@ -4,9 +4,9 @@
 //   searchPrompt(q, hits) the user turn the model sees when search is on; the same template the
 //                        search training data uses (prepare_search_sft.py), so keep them in step.
 
-const STOP = new Set(
+const STOP = new Set((
   "a an and are as at be by can do does for from how i in is it me of on or tell that the this " +
-  "to was what when where which who why with you your about".split(" "));
+  "to was what when where which who why with you your about").split(" "));
 
 export const tokenize = (s) => (s.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => !STOP.has(w));
 
@@ -38,7 +38,9 @@ export class SearchIndex {
     this.len = new Array(this.N);
     this.post = new Map();                   // term -> [[doc, term frequency], ...]
     docs.forEach((d, i) => {
-      const toks = tokenize(`${d.t} ${d.t} ${d.x}`);   // the title counts twice
+      // the title and the first sentence (which usually says what the article is about) count twice
+      const first = d.x.split(/(?<=[.!?])\s+/)[0];
+      const toks = tokenize(`${d.t} ${d.t} ${first} ${first} ${d.x}`);
       this.len[i] = toks.length;
       const tf = new Map();
       for (const w of toks) tf.set(w, (tf.get(w) || 0) + 1);
