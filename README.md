@@ -333,10 +333,12 @@ On the 40 prompts in `tests/chat_eval.json`, scored by the presence of an expect
 4/15 vs 2/15, chat 10/10 vs 7/10, and search with the gold passage given 9/15 vs 3/15.
 The browser engine matches PyTorch to 1.4e-5 on the logits.
 
-The page searches `web/search_index.json` with BM25 when Search is on. That index holds
-12,000 randomly chosen openings from Simple English Wikipedia (the text is CC BY-SA 3.0,
-from `wikimedia/wikipedia` 20231101.simple), so many articles are missing and retrieval
-can return unrelated passages. The page also works out simple arithmetic itself.
+The page searches `web/search_index.json.gz` with BM25 when Search is on. The index holds
+120,333 Simple English Wikipedia articles, each with its opening sentences (about 380
+characters): every article except stubs under 500 characters, "List of" pages and
+disambiguation pages. The text is CC BY-SA 3.0, from `wikimedia/wikipedia`
+20231101.simple. The first sentence and the title count double in the ranking. The page
+also works out simple arithmetic itself.
 
 ### v5 Chat (live)
 
