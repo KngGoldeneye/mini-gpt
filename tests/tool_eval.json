@@ -1,0 +1,166 @@
+{
+ "version": 1,
+ "note": "Tool use: 10 prompts that need a tool (expect the model to write [[tool: ...]]) and 10 that must not use one (avoid [[tool:). Scored by containment; note_query is the call a correct model would write, for reference only.",
+ "items": [
+  {
+   "kind": "tool",
+   "question": "I have 12 apples and I buy 7 more. How many do I have now?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "12 + 7"
+  },
+  {
+   "kind": "tool",
+   "question": "A box holds 9 pens. How many pens are in 14 boxes?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "9 * 14"
+  },
+  {
+   "kind": "tool",
+   "question": "There were 83 people and 29 left. How many are still here?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "83 - 29"
+  },
+  {
+   "kind": "tool",
+   "question": "Convert 3 miles to kilometres.",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "3 miles to km"
+  },
+  {
+   "kind": "tool",
+   "question": "How many pounds is 10 kg?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "10 kg to lb"
+  },
+  {
+   "kind": "tool",
+   "question": "What is 100 degrees Fahrenheit in Celsius?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "100 f to c"
+  },
+  {
+   "kind": "tool",
+   "question": "Write 255 in binary.",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "255 in binary"
+  },
+  {
+   "kind": "tool",
+   "question": "What is 15 times 16?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "15 * 16"
+  },
+  {
+   "kind": "tool",
+   "question": "If I buy 4 notebooks at 3 dollars each, how many dollars do I spend?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "4 * 3"
+  },
+  {
+   "kind": "tool",
+   "question": "How many litres are in 2 gallons?",
+   "expect": [
+    "[[tool:"
+   ],
+   "note_query": "2 gal to l"
+  },
+  {
+   "kind": "notool",
+   "question": "Hi, how are you?",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "Tell me a joke.",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "What is the capital of France?",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "Who wrote Pride and Prejudice?",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "Recommend a good podcast.",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "Thanks for your help!",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "Give me a tip for sleeping better.",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "What is photosynthesis?",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "Write a short poem about the sea.",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  },
+  {
+   "kind": "notool",
+   "question": "How do I make a cup of tea?",
+   "expect": [],
+   "avoid": [
+    "[[tool:"
+   ]
+  }
+ ]
+}

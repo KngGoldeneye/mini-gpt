@@ -3,6 +3,8 @@ Score a chat checkpoint on tests/chat_eval.json (40 prompts: facts, chat, search
 
   python tests/chat_eval.py --out_dir /content/drive/MyDrive/mini_gpt_v5_chat --name v5_chat
   python tests/chat_eval.py --out_dir /content/drive/MyDrive/mini_gpt_v5_pro --name v5_pro
+  python tests/chat_eval.py --out_dir /content/drive/MyDrive/mini_gpt_v6_tools --name v6_tools \
+      --eval tests/tool_eval.json      # tool use: [[tool: ...]] calls and no-tool replies
 
 A reply passes when it contains one of the item's expected words (case-insensitive). Search
 items show the model the gold passage in the same template the page uses (web/tools.js,
@@ -44,7 +46,9 @@ def main():
         reply, _ = generate.chat_reply(model, tok, "", user_text(item), max_tokens=a.max_tokens,
                                        temperature=a.temperature, top_k=40, top_p=0.9,
                                        repetition_penalty=1.1)
-        ok = any(w.lower() in reply.lower() for w in item["expect"])
+        # expect: at least one of these must appear (empty = no requirement); avoid: none may appear
+        ok = (not item["expect"] or any(w.lower() in reply.lower() for w in item["expect"])) \
+            and not any(w.lower() in reply.lower() for w in item.get("avoid", []))
         passed.setdefault(item["kind"], []).append(ok)
         rows.append({"kind": item["kind"], "question": item["question"], "reply": reply, "pass": ok})
         print(f"{'PASS' if ok else 'fail'} [{item['kind']}] {item['question']}\n      {reply[:160]!r}", flush=True)
