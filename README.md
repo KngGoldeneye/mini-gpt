@@ -26,6 +26,8 @@ the default:
 | v3 Plus — 15.8M Base | `web/model.*` | live (default), val loss 2.502, perplexity 12.2 |
 | v3 Pro — 15.8M Python Q&A | `web/model_v3_pro.*` | live, val loss 1.432, perplexity 4.19 |
 | v3 Pro Max — 15.8M Enhanced Q&A | `web/model_v3_pro_max.*` | coming soon (v3 Pro + miniGPT Studio data via `prepare_sft.py --extra_dir`) |
+| v3 Extra — 15.9M LemAI Mini | `web/model_v3_extra.*` | added, trained by LemHand; step 3,800, validation loss 1.82 on the author's held-out text (not yet browser-tested) |
+| v4 Pro — 42.1M LemAI Core | `web/model_v4_pro.*` | added, trained by LemHand; step 8,675, validation loss 1.44 on the author's held-out text (not yet browser-tested) |
 | v4 — 35.6M Python Logic | `web/model_v4.*` | live, step 9,900 (best checkpoint), validation loss 2.532 (perplexity 12.58) on held-out pre-training text |
 | v5 Chat — 35.6M Everyday Chatbot | `web/model_v5_chat.*` | live, step 1,000 (best checkpoint), chat validation loss 2.824 (perplexity 16.84) on assistant replies |
 | v5 Chat Pro — 35.6M Search Chatbot | `web/model_v5_chat_pro.*`, `web/search_index.json` | live, v5 Chat fine-tuned on chat and search data, step 800, validation loss 2.152 (perplexity 8.60) on assistant replies; 23/40 on the test prompts vs 12/40 for v5 Chat |
