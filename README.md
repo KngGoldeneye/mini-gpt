@@ -405,3 +405,7 @@ CPU can train in an hour.
 
 The full list with versions, and every licence text, is in `THIRD_PARTY_NOTICES.md`
 (generated with `python prepare_data.py --notices`).
+
+## License
+
+The code in this repository is released under the MIT License (see [`LICENSE`](LICENSE)). The trained model weights and third-party data are covered by the notices in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
