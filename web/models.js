@@ -83,10 +83,10 @@ export const MODELS = [
     id: "v3_extra",
     prefix: "model_v3_extra",
     name: "v3 Extra",
-    label: "v3 Extra — 15.9M Base",
+    label: "v3 Extra — 15.8M Base",
     kind: "base",                      // raw text completion
     kindLabel: "base model",
-    tagline: "A 15.9-million-parameter base model running in your browser. Give it the start of some text or code and watch it continue one token at a time.",
+    tagline: "A 15.8-million-parameter base model running in your browser. Give it the start of some text or code and watch it continue one token at a time.",
     data: "Not documented. It uses a different tokenizer from v3 Plus.",
     training: "Trained by LemHand: 8 layers, 8 heads, d_model 384, a 4,096-merge tokenizer (vocabulary 4,192), 512-token context, at step 3,800.",
     valNote: "on the author’s held-out text (a different tokenizer, so compare bits per character, not perplexity)",
@@ -98,6 +98,7 @@ export const MODELS = [
       { label: "Code: a stack class", prompt: "class Stack:\n    def __init__(self):\n" },
     ],
     defaults: { temperature: 0.5, topK: 40, topP: 0.92, repetitionPenalty: 1.15, maxNew: 140 },
+    stop: ["\nUser:", "\nAssistant:"],  // a raw completion; stop before it writes a new chat turn
   },
   {
     id: "v4",
@@ -123,10 +124,10 @@ export const MODELS = [
     id: "v4_pro",
     prefix: "model_v4_pro",
     name: "v4 Pro",
-    label: "v4 Pro — 42.1M Base",
+    label: "v4 Pro — 41.7M Base",
     kind: "base",
     kindLabel: "base model",
-    tagline: "A 42.1-million-parameter base model with a deeper 12-layer design, running in your browser. Larger than v3 Plus, it continues longer passages more coherently, though it can still invent facts.",
+    tagline: "A 41.7-million-parameter base model with a deeper 12-layer design, running in your browser. Larger than v3 Plus, it continues longer passages more coherently, though it can still invent facts.",
     data: "Not documented. It uses a different tokenizer from v3 Plus.",
     training: "Trained by LemHand: 12 layers, 8 heads, d_model 512, a 6,144-merge tokenizer (vocabulary 6,240), 512-token context, at step 8,675.",
     valNote: "on the author’s held-out text (a different tokenizer, so compare bits per character, not perplexity)",
@@ -138,6 +139,7 @@ export const MODELS = [
       { label: "Code: a stack class", prompt: "class Stack:\n    def __init__(self):\n" },
     ],
     defaults: { temperature: 0.5, topK: 40, topP: 0.92, repetitionPenalty: 1.15, maxNew: 140 },
+    stop: ["\nUser:", "\nAssistant:"],  // a raw completion; stop before it writes a new chat turn
   },
   {
     id: "v5_chat",

@@ -91,7 +91,8 @@ function modelInput() {
   return qaActive() ? format.template.replace("{prompt}", text.trim()) : text;
 }
 // Stop strings for the generated text (EOS is handled separately, as a token).
-const stopStrings = () => (format ? format.stop : [DOC_SEP]);
+let baseStops = [];            // extra stop strings for a raw-completion model (its registry "stop" list)
+const stopStrings = () => (format ? format.stop : [DOC_SEP, ...baseStops]);
 
 function renderQaPreview() {
   els.qaPreview.hidden = !qaActive();
@@ -510,6 +511,7 @@ function fill(name, value) {
 function applyModel(entry, m) {
   const prev = current;
   model = m; tok = m.tokenizer; current = entry;
+  baseStops = entry.kind === "base" ? (entry.stop || []) : [];
   format = entry.kind === "qa" ? (m.meta.prompt_format || entry.promptFormat)
          : entry.kind === "chat" ? chatFormat(m, entry) : null;
   const c0 = m.cfg;
