@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <script>try { var t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
   <link rel="stylesheet" href="web/style.css">
 </head>
 <body>
@@ -20,6 +21,7 @@
     </div>
     <span class="badge" id="model-badge" hidden></span>
     <span class="load-note" id="load-note" role="status" aria-live="polite"></span>
+    <button type="button" id="theme-toggle" class="theme-toggle" aria-pressed="false">Dark mode</button>
   </div>
 
   <header class="masthead">
@@ -100,10 +102,16 @@
             <span><input type="checkbox" id="c-tools" checked> Use tools</span>
             <small>The page works out arithmetic, unit and base conversions, and the time or date itself, instead of the model.</small>
           </label>
-          <label id="c-search-row" hidden>
-            <span><input type="checkbox" id="c-search"> Search Simple Wikipedia</span>
-            <small>Finds the passages closest to your question and gives them to the model. Arithmetic is always worked out by the page.</small>
-          </label>
+          <div id="c-search-row" hidden>
+            <label><span><input type="checkbox" id="c-search"> Search Wikipedia</span></label>
+            <small>Finds the passages closest to your question and gives them to the model.</small>
+            <label>Source
+              <select id="c-source">
+                <option value="offline">Bundled copy (Simple Wikipedia, no internet needed once the page has loaded)</option>
+                <option value="live">Live Wikipedia (needs internet)</option>
+              </select>
+            </label>
+          </div>
         </div>
       </details>
       <p class="hint side-note">The whole conversation is fed to the model as one text, with <code>&lt;|user|&gt;</code> and <code>&lt;|assistant|&gt;</code> markers between turns. A reply ends when the model writes <code>&lt;|endoftext|&gt;</code> or starts the next <code>&lt;|user|&gt;</code> turn. Once the chat passes <span data-fill="block_size">1,024</span> tokens, the oldest messages slide out of view.</p>
@@ -259,5 +267,6 @@
   </footer>
 
   <script type="module" src="web/app.js"></script>
+  <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");</script>
 </body>
 </html>
