@@ -187,6 +187,29 @@ export const MODELS = [
     chat: { user: "<|user|>", assistant: "<|assistant|>", end: "<|endoftext|>" },
   },
   {
+    id: "v6_chat_search",
+    prefix: "model_v6_chat_search",
+    name: "v6 Chat Search",
+    label: "v6 Chat Search — 35.6M Search Chatbot",
+    kind: "chat",                      // multi-turn chat bubbles; <|user|> / <|assistant|> / <|endoftext|>
+    search: true,                      // the Search option appears: passages from Simple Wikipedia go to the model
+    tagline: "A 35.6-million-parameter chatbot, trained from the v5 Chat checkpoint on everyday chat and on questions answered from Simple Wikipedia passages. Turn on Search and it reads the passages closest to your question before answering. Compare it with v5 Chat Pro on the same question.",
+    data: "Continued from v5 Chat: everyday chat conversations and search examples built from Simple English Wikipedia openings. For each search example, the two other passages are the ones the page would retrieve for that question, so the model learns to pick the right one from a realistic list.",
+    training: "Fine-tuned from the v5 Chat checkpoint (step 1,000) with the loss counted on the assistant’s replies only, for 1,500 steps, learning rate 1e-4 decaying to 1e-5. The best checkpoint is the last one.",
+    valNote: "on held-out assistant replies (a different validation set from v5 Chat, so the numbers are not directly comparable)",
+    mistakes: "Well-known facts from memory are still often wrong (the capital of Japan, the largest planet). Search helps a lot when it reads the right passage, but it can still copy a wrong one, and open-ended chat replies often ramble.",
+    welcome: "Ask me something, or turn on Search for answers from Simple Wikipedia. I’m small, so double-check anything important.",
+    presets: [
+      { label: "Capital of Australia", prompt: "What is the capital of Australia?" },
+      { label: "Mount Everest", prompt: "How high is Mount Everest?" },
+      { label: "Photosynthesis", prompt: "What does photosynthesis do?" },
+      { label: "12 × 7", prompt: "What is 12 * 7?" },
+      { label: "Hi!", prompt: "Hi! What can we talk about?" },
+    ],
+    defaults: { temperature: 0.7, topK: 40, topP: 0.9, repetitionPenalty: 1.1, maxNew: 300 },
+    chat: { user: "<|user|>", assistant: "<|assistant|>", end: "<|endoftext|>" },
+  },
+  {
     id: "v3",
     legacy: true,                      // listed under "Earlier models"
     prefix: "model_v3",
