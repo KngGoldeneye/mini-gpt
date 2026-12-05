@@ -663,7 +663,7 @@ const chatEls = {
   input: $("chat-input"), send: $("send"), stop: $("chat-stop"), settings: $("chat-settings"),
   composer: $("composer"), meter: $("ctx-meter"), newChat: $("new-chat"), toInspector: $("to-inspector"),
   temp: $("c-temp"), topk: $("c-topk"), topp: $("c-topp"), rep: $("c-rep"), len: $("c-len"),
-  searchRow: $("c-search-row"), searchBox: $("c-search"),
+  searchRow: $("c-search-row"), searchBox: $("c-search"), toolsBox: $("c-tools"),
 };
 // The search index is fetched on the first search, then kept.
 let searchIdx = null, searchLoad = null;
@@ -803,7 +803,7 @@ async function sendMessage(text) {
   try {
     const last = C.fed.length ? tok.vocab[C.fed[C.fed.length - 1]] : "\n";
     const lead = last.endsWith("\n") ? "" : "\n";
-    const done = route(text);
+    const done = chatEls.toolsBox.checked ? route(text) : null;
     if (done) {                                   // a tool fits the message: the page works it out
       const sentence = done.sentence;
       out.classList.remove("thinking");

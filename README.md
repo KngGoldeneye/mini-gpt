@@ -95,6 +95,20 @@ python generate.py "The goal of this proposal is" -t 0.6 -p 0.9     # essay, coo
 python generate.py -i                                               # interactive
 ```
 
+
+### Tools
+
+The chat page works out some questions itself, with no model involved: arithmetic
+(`what is 12 * 7`), unit conversions (`3 miles in km`, `100 degrees Fahrenheit in
+Celsius`), number bases (`ff hex to decimal`) and the time or date. The **Use tools**
+option in the chat settings turns this on or off. The answers come from `web/tools.js`,
+so they are exact.
+
+We also tried having the model write its own tool calls (`[[tool: 12 + 7]]`, with the
+page feeding back the result). A 35.6M-parameter chat model, fine-tuned on generated tool
+examples, got 10 of 15 calls right and its ordinary replies were poor, so that approach
+is not shipped. The code remains in `web/app.js` and `web/tools.js` but is off for every model.
+
 ## Rebuild from scratch
 
 ```bash
