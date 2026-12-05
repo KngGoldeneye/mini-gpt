@@ -1,6 +1,6 @@
 import { GPT, sample } from "./gpt.js";
 import { MODELS, DEFAULT_MODEL } from "./models.js";
-import { calculate, loadSearchIndex, searchPrompt } from "./tools.js";
+import { route, loadSearchIndex, searchPrompt, nextToolCall, resultTag } from "./tools.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -665,7 +665,7 @@ const chatEls = {
   input: $("chat-input"), send: $("send"), stop: $("chat-stop"), settings: $("chat-settings"),
   composer: $("composer"), meter: $("ctx-meter"), newChat: $("new-chat"), toInspector: $("to-inspector"),
   temp: $("c-temp"), topk: $("c-topk"), topp: $("c-topp"), rep: $("c-rep"), len: $("c-len"),
-  searchRow: $("c-search-row"), searchBox: $("c-search"),
+  searchRow: $("c-search-row"), searchBox: $("c-search"), toolsBox: $("c-tools"),
 };
 // The search index is fetched on the first search, then kept.
 let searchIdx = null, searchLoad = null;
@@ -805,12 +805,12 @@ async function sendMessage(text) {
   try {
     const last = C.fed.length ? tok.vocab[C.fed[C.fed.length - 1]] : "\n";
     const lead = last.endsWith("\n") ? "" : "\n";
-    const calc = calculate(text);
-    if (calc) {                                   // arithmetic is worked out by the page
-      const sentence = `${calc.expr} = ${calc.value}`;
+    const done = chatEls.toolsBox.checked ? route(text) : null;
+    if (done) {                                   // a tool fits the message: the page works it out
+      const sentence = done.sentence;
       out.classList.remove("thinking");
       out.textContent = sentence;
-      out.append(srcDiv("worked out by the calculator"));
+      out.append(srcDiv(`worked out by the ${done.label}`));
       // the exchange still goes into the model's context, so follow-up questions make sense
       await feed(tok.encode(`${lead}${C.markers.user}\n${text}\n${C.markers.assistant}\n${sentence}\n${C.markers.end}\n`));
       return;
@@ -833,16 +833,30 @@ async function sendMessage(text) {
     out.classList.remove("thinking");
     out.classList.add("typing");
     const cfg = chatSettings(), W = model.cfg.block_size, reply = [];
-    let ended = false;
+    // Models trained with tools write [[tool: ...]]; the page answers with [[result: ...]] and the model goes on.
+    const useTools = !!current?.tools, toolsUsed = [];
+    const visible = () => tok.decode(reply).replace(/\[\[(?:tool|result):[^\]]*\]\]/g, "").trim();
+    let scanned = 0, ended = false;               // scanned: how much of the reply's text has been checked for a call
     for (let n = 0; n < cfg.maxNew && !C.stopReq && model === m; n++) {
       const s = sample(C.pending.logits, C.fed.slice(-W), cfg);
       if (C.endIds.has(s.id)) { ended = true; break; }
       reply.push(s.id);
       await feed([s.id]);
-      out.textContent = tok.decode(reply).trim();
+      if (useTools && toolsUsed.length < 3) {
+        const call = nextToolCall(tok.decode(reply), scanned);
+        if (call) {
+          toolsUsed.push(`${call.query} = ${call.value}`);
+          const tag = tok.encode(`\n${resultTag(call.value)}\n`);
+          reply.push(...tag);
+          await feed(tag);
+          scanned = tok.decode(reply).length;
+        }
+      }
+      out.textContent = visible();
       if (n % 2 === 1) { chatEls.thread.scrollTop = chatEls.thread.scrollHeight; updateMeter(); await yieldUI(); }
     }
-    out.textContent = tok.decode(reply).trim() || "(no reply; try asking again)";
+    out.textContent = visible() || "(no reply; try asking again)";
+    if (toolsUsed.length) out.append(srcDiv("tools: " + toolsUsed.join("; ")));
     if (srcNote) out.append(srcDiv(srcNote));
     if (!ended) {
       const note = document.createElement("span");

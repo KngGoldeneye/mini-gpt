@@ -96,6 +96,10 @@
             <span>Longest reply <output id="c-len-out">300</output> tokens</span>
             <input type="range" id="c-len" min="20" max="600" step="10" value="300">
           </label>
+          <label id="c-tools-row">
+            <span><input type="checkbox" id="c-tools" checked> Use tools</span>
+            <small>The page works out arithmetic, unit and base conversions, and the time or date itself, instead of the model.</small>
+          </label>
           <label id="c-search-row" hidden>
             <span><input type="checkbox" id="c-search"> Search Simple Wikipedia</span>
             <small>Finds the passages closest to your question and gives them to the model. Arithmetic is always worked out by the page.</small>

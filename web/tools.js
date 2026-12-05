@@ -89,3 +89,144 @@ export function searchPrompt(question, hits) {
   const list = hits.map((h, i) => `[${i + 1}] ${h.title}: ${h.text}`).join("\n");
   return `${SEARCH_PREFIX}\n${list}\n\nQuestion: ${question}`;
 }
+
+// ---- More tools, all worked out by the page -------------------------------------------
+// route(text) answers a message directly when one of these tools fits it, and returns
+// { label, value, sentence } or null. Each tool is exact and deterministic, so
+// tests/tools_test.mjs can check it without a model.
+
+// Lower case, degree signs and the word "degrees" removed, spaces collapsed, trailing ?!. removed.
+const norm = (s) => s.trim().toLowerCase().replace(/°/g, " ").replace(/\bdegrees?\b/g, " ")
+  .replace(/\s+/g, " ").replace(/[?!.]+$/, "").trim();
+
+// Every unit name the page knows: name -> [kind, factor to the base unit (metre, gram, litre)].
+const UNITS = {};
+function addUnits(kind, factor, names) { for (const n of names) UNITS[n] = [kind, factor]; }
+addUnits("length", 1, ["m", "meter", "meters", "metre", "metres"]);
+addUnits("length", 1000, ["km", "kilometer", "kilometers", "kilometre", "kilometres"]);
+addUnits("length", 0.01, ["cm", "centimeter", "centimeters", "centimetre", "centimetres"]);
+addUnits("length", 0.001, ["mm", "millimeter", "millimeters", "millimetre", "millimetres"]);
+addUnits("length", 1609.344, ["mile", "miles", "mi"]);
+addUnits("length", 0.9144, ["yard", "yards", "yd", "yds"]);
+addUnits("length", 0.3048, ["foot", "feet", "ft"]);
+addUnits("length", 0.0254, ["inch", "inches"]);          // "in" is not a unit: it is the word in "3 miles in km"
+addUnits("mass", 1, ["g", "gram", "grams", "gramme", "grammes"]);
+addUnits("mass", 1000, ["kg", "kgs", "kilo", "kilos", "kilogram", "kilograms", "kilogramme", "kilogrammes"]);
+addUnits("mass", 0.001, ["mg", "milligram", "milligrams"]);
+addUnits("mass", 453.59237, ["lb", "lbs", "pound", "pounds"]);
+addUnits("mass", 28.349523125, ["oz", "ounce", "ounces"]);
+addUnits("volume", 1, ["l", "liter", "liters", "litre", "litres"]);
+addUnits("volume", 0.001, ["ml", "milliliter", "milliliters", "millilitre", "millilitres"]);
+addUnits("volume", 0.2365882365, ["cup", "cups"]);
+addUnits("volume", 0.473176473, ["pint", "pints"]);
+addUnits("volume", 0.946352946, ["quart", "quarts"]);
+addUnits("volume", 3.785411784, ["gal", "gallon", "gallons"]);
+const TEMP = { c: "C", celsius: "C", centigrade: "C", f: "F", fahrenheit: "F", k: "K", kelvin: "K" };
+const BASES = { binary: 2, bin: 2, octal: 8, oct: 8, decimal: 10, dec: 10, hex: 16, hexadecimal: 16 };
+const DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+// "3 miles in km", "convert 2.5 kg to lb", "what is 100 f in c"
+const CONVERT_RE = /^(?:convert\s+|what(?:'s| is)\s+)?(-?\d+(?:\.\d+)?)\s*([a-z]+)\s+(?:to|in|into)\s+([a-z]+)$/;
+// "how many pounds is 10 kg", "how many litres are in 2 gallons"
+const HOW_MANY_RE = /^how (?:many|much) ([a-z]+) (?:is|are)(?: in)? (-?\d+(?:\.\d+)?)\s*([a-z]+)$/;
+
+function toCelsius(x, u) { return u === "C" ? x : u === "F" ? (x - 32) * 5 / 9 : x - 273.15; }
+function fromCelsius(c, u) { return u === "C" ? c : u === "F" ? c * 9 / 5 + 32 : c + 273.15; }
+
+// x in unit a -> unit b, or null if the units don't measure the same thing
+function convertPair(x, a, b) {
+  if (TEMP[a] && TEMP[b]) return fromCelsius(toCelsius(x, TEMP[a]), TEMP[b]);
+  const ua = UNITS[a], ub = UNITS[b];
+  if (!ua || !ub || ua[0] !== ub[0]) return null;
+  return x * ua[1] / ub[1];
+}
+
+export function convertUnits(q) {
+  const s = norm(q);
+  let x, a, b, m;
+  if ((m = CONVERT_RE.exec(s))) { x = Number(m[1]); a = m[2]; b = m[3]; }
+  else if ((m = HOW_MANY_RE.exec(s))) { b = m[1]; x = Number(m[2]); a = m[3]; }
+  else return null;
+  const v = convertPair(x, a, b);
+  return v === null ? null : unitResult(x, a, v, b);
+}
+
+function unitResult(x, a, v, b) {
+  const value = String(+v.toPrecision(6));
+  return { label: "unit converter", value, sentence: `${x} ${a} = ${value} ${b}` };
+}
+
+// "ff hex to decimal", "convert 255 from decimal to binary", "what is 10 in hex"
+const BASE_RE = /^(?:convert\s+|what(?:'s| is)\s+)?([0-9a-z]{1,15})\s+(?:(?:from\s+)?([a-z]+)\s+)?(?:to|in|into)\s+([a-z]+)$/;
+
+export function baseConvert(q) {
+  const m = BASE_RE.exec(norm(q));
+  if (!m) return null;
+  const from = BASES[m[2] || "decimal"], to = BASES[m[3]];
+  if (!from || !to) return null;
+  const digits = m[1], allowed = DIGITS.slice(0, from);
+  if (![...digits].every((c) => allowed.includes(c))) return null;
+  const n = parseInt(digits, from);
+  if (!Number.isSafeInteger(n)) return null;
+  const value = n.toString(to);
+  return { label: "base converter", value, sentence: `${digits} (base ${from}) = ${value} (base ${to})` };
+}
+
+// Clock and calendar questions, matched as whole phrases.
+const TIME_Q = new Set(["what time is it", "what time is it now", "what's the time", "what's the time now",
+  "what is the time", "what is the time now", "what's the current time", "what is the current time",
+  "current time", "tell me the time", "what time is it right now"]);
+const DATE_Q = new Set(["what's the date", "what is the date", "what's the date today", "what is the date today",
+  "what's today's date", "what is today's date", "what date is it", "what day is it", "what day is today",
+  "what is today", "today's date", "current date", "tell me the date"]);
+
+export function clockTool(text, now = new Date()) {
+  const q = norm(text);
+  if (TIME_Q.has(q)) {
+    const value = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    return { label: "clock", value, sentence: `It is ${value}.` };
+  }
+  if (DATE_Q.has(q)) {
+    const value = now.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    return { label: "calendar", value, sentence: `Today is ${value}.` };
+  }
+  return null;
+}
+
+// Every tool in the order the page tries them. The calculator goes first, as it always did.
+export function route(text, now = new Date()) {
+  const calc = calculate(text);
+  if (calc) {
+    const value = String(calc.value);
+    return { label: "calculator", value, sentence: `${calc.expr} = ${value}` };
+  }
+  return clockTool(text, now) || baseConvert(text) || convertUnits(text);
+}
+
+// ---- Tool calls written by the model -------------------------------------------------
+// A model trained with tools writes  [[tool: 12 * 7]]  and stops. The page runs the query
+// through route(), then feeds  [[result: 84]]  back into the context and the model goes on.
+// Queries are plain text, so they reach route() unchanged and cannot run code.
+
+const CALL_RE = /\[\[tool:\s*([^\[\]\n]{1,80}?)\s*\]\]/;
+
+export function parseToolCall(text) {
+  const m = CALL_RE.exec(text);
+  return m ? { query: m[1], end: m.index + m[0].length } : null;
+}
+
+export const resultTag = (value) => `[[result: ${value}]]`;
+
+// The value the model sees for a call: the tool's value, or "none" if no tool fits.
+export function runToolCall(query, now = new Date()) {
+  const r = route(query, now);
+  return r ? r.value : "none";
+}
+
+// The next complete call in `text` at or after offset `from`, with the value the page works out:
+// { query, value, end } (end is an offset into `text`), or null.
+export function nextToolCall(text, from = 0, now = new Date()) {
+  const call = parseToolCall(text.slice(from));
+  if (!call) return null;
+  return { query: call.query, value: runToolCall(call.query, now), end: from + call.end };
+}

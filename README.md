@@ -62,7 +62,8 @@ a second tab. Type a prompt and watch it write one token at a time, then click a
 | `generate.py` | Prompt the model from the command line, with temperature / top-k / top-p / repetition penalty, Q&A format and `--stop` strings |
 | `export_web.py` | Quantises the checkpoint to int8 (`web/<prefix>.bin`; 6 MB for v2, 16 MB for v3) and checks the quality loss |
 | `index.html`, `web/` | The in-browser demo; `web/gpt.js` is the model re-implemented in JavaScript, `web/models.js` the model registry behind the selector |
-| `tests/` | JavaScript vs PyTorch parity check (`parity_all.sh` runs it on every `web/model*` export), sliding-window test, preset-prompt benchmark |
+| `prepare_tool_sft.py` | Builds tool-use training data: chat turns where the model writes `[[tool: ...]]`, the page works it out and writes `[[result: ...]]` back. `--chat_dir` mixes in plain chat so the model also learns when not to call a tool |
+| `tests/` | JavaScript vs PyTorch parity check (`parity_all.sh` runs it on every `web/model*` export), sliding-window test, preset-prompt benchmark, tool tests (`node tests/tools_test.mjs`, `node tests/tool_data_check.mjs FILE...`), tool-use eval (`tests/tool_eval.json`) |
 | `colab_setup.md`, `requirements.txt` | Training on Google Colab with checkpoints saved to Google Drive |
 | `legacy/rnn_numpy.py` | The original character-level NumPy RNN |
 
@@ -93,6 +94,20 @@ python generate.py "def bubble_sort(arr):"                          # one-shot
 python generate.py "The goal of this proposal is" -t 0.6 -p 0.9     # essay, cooler sampling
 python generate.py -i                                               # interactive
 ```
+
+
+### Tools
+
+The chat page works out some questions itself, with no model involved: arithmetic
+(`what is 12 * 7`), unit conversions (`3 miles in km`, `100 degrees Fahrenheit in
+Celsius`), number bases (`ff hex to decimal`) and the time or date. The **Use tools**
+option in the chat settings turns this on or off. The answers come from `web/tools.js`,
+so they are exact.
+
+We also tried having the model write its own tool calls (`[[tool: 12 + 7]]`, with the
+page feeding back the result). A 35.6M-parameter chat model, fine-tuned on generated tool
+examples, got 10 of 15 calls right and its ordinary replies were poor, so that approach
+is not shipped. The code remains in `web/app.js` and `web/tools.js` but is off for every model.
 
 ## Rebuild from scratch
 
