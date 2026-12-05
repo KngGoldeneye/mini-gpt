@@ -1,6 +1,6 @@
 import { GPT, sample } from "./gpt.js";
 import { MODELS, DEFAULT_MODEL } from "./models.js";
-import { route, loadSearchIndex, searchPrompt, nextToolCall, resultTag } from "./tools.js";
+import { route, loadSearchIndex, searchPrompt, nextToolCall, resultTag, liveWikipediaHits } from "./tools.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -663,7 +663,7 @@ const chatEls = {
   input: $("chat-input"), send: $("send"), stop: $("chat-stop"), settings: $("chat-settings"),
   composer: $("composer"), meter: $("ctx-meter"), newChat: $("new-chat"), toInspector: $("to-inspector"),
   temp: $("c-temp"), topk: $("c-topk"), topp: $("c-topp"), rep: $("c-rep"), len: $("c-len"),
-  searchRow: $("c-search-row"), searchBox: $("c-search"), toolsBox: $("c-tools"),
+  searchRow: $("c-search-row"), searchBox: $("c-search"), sourceBox: $("c-source"), toolsBox: $("c-tools"),
 };
 // The search index is fetched on the first search, then kept.
 let searchIdx = null, searchLoad = null;
@@ -816,10 +816,15 @@ async function sendMessage(text) {
     let modelText = text;
     if (chatEls.searchBox.checked && !chatEls.searchRow.hidden) {
       try {
-        const hits = (await getSearchIndex()).search(text, 3);
+        let hits = null, fallback = "";
+        if (chatEls.sourceBox.value === "live") {
+          try { hits = await liveWikipediaHits(text, 3); }
+          catch { fallback = " (live Wikipedia unreachable; used the bundled copy)"; }
+        }
+        if (!hits) hits = (await getSearchIndex()).search(text, 3);
         if (hits.length) {
           modelText = searchPrompt(text, hits);
-          srcNote = "sources: " + hits.map((h) => h.title).join("; ");
+          srcNote = "sources: " + hits.map((h) => h.title).join("; ") + fallback;
         } else {
           srcNote = "no sources found; answering from memory";
         }
@@ -940,3 +945,22 @@ bindOut(chatEls.len, $("c-len-out"), (v) => v);
   if (want !== current?.id && MODELS.some((e) => e.id === want))
     status(`${MODELS.find((e) => e.id === want).name} isn't available yet, so ${current?.name ?? "the base model"} is loaded instead.`);
 })();
+
+// Theme: follows the system setting until the reader picks one. The pick is kept in this browser.
+const themeBtn = $("theme-toggle");
+function currentTheme() {
+  return document.documentElement.dataset.theme
+    || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+function paintTheme() {
+  const dark = currentTheme() === "dark";
+  themeBtn.textContent = dark ? "Light mode" : "Dark mode";
+  themeBtn.setAttribute("aria-pressed", String(dark));
+}
+themeBtn.addEventListener("click", () => {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("theme", next); } catch { /* private mode: the choice lasts this visit only */ }
+  paintTheme();
+});
+paintTheme();

@@ -3,7 +3,8 @@
 // Exits with status 1 if any check fails.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { route, convertUnits, baseConvert, clockTool, parseToolCall, runToolCall, nextToolCall, resultTag }
+import { route, convertUnits, baseConvert, clockTool, parseToolCall, runToolCall, nextToolCall, resultTag,
+  liveWikipediaHits }
   from "../web/tools.js";
 
 let failed = 0, passed = 0;
@@ -71,6 +72,25 @@ check("next call value", first?.value, "19");
 check("next call not repeated", nextToolCall(reply, first.end + 1), null);
 check("next call none", nextToolCall("no call here", 0), null);
 check("next call unknown tool", nextToolCall("[[tool: who is hamlet]]", 0)?.value, "none");
+
+// live Wikipedia: takes the best matches and their openings, and reports HTTP errors
+const fakeWiki = (routes) => async (url) => {
+  const u = new URL(url);
+  const body = routes(u.searchParams);
+  if (body === null) return { ok: false, status: 503, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => body };
+};
+const hits = await liveWikipediaHits("capital of australia", 2, fakeWiki((q) => q.get("list")
+  ? { query: { search: [{ title: "Canberra" }, { title: "Australia" }] } }
+  : { query: { pages: {
+      1: { title: "Canberra", extract: "Canberra is the capital city of Australia. It is in the ACT. More detail follows here." },
+      2: { title: "Australia", extract: "" } } } }));
+check("live hits keep ranked titles", hits.map((h) => h.title), ["Canberra"]);
+check("live hit opening", hits[0].text, "Canberra is the capital city of Australia. It is in the ACT. More detail follows here.");
+check("live no matches", await liveWikipediaHits("zzqx", 2, fakeWiki(() => ({ query: { search: [] } }))), []);
+let threw = false;
+try { await liveWikipediaHits("x", 2, fakeWiki(() => null)); } catch (e) { threw = /HTTP 503/.test(e.message); }
+check("live error is thrown", threw, true);
 
 // every accepted call in tool_eval.json must give the item's expected value
 const evalItems = JSON.parse(readFileSync(fileURLToPath(new URL("./tool_eval.json", import.meta.url)), "utf8")).items;

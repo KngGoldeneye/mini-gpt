@@ -230,3 +230,35 @@ export function nextToolCall(text, from = 0, now = new Date()) {
   if (!call) return null;
   return { query: call.query, value: runToolCall(call.query, now), end: from + call.end };
 }
+
+// ---- Live Wikipedia ----------------------------------------------------------------------
+// The same search as the bundled copy, but on the live English Wikipedia: the best matches for
+// the question, with the opening of each article as its passage. Needs internet access; the
+// caller falls back to the bundled copy when this throws.
+const WIKI_API = "https://en.wikipedia.org/w/api.php";
+
+// The first sentences of `s`, up to about `max` characters, ending at a sentence boundary.
+function openingSentences(s, max) {
+  const flat = s.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+  return end > 0 ? cut.slice(0, end + 1) : cut;
+}
+
+export async function liveWikipediaHits(question, k = 3, fetchFn = fetch) {
+  const get = async (params) => {
+    const r = await fetchFn(`${WIKI_API}?${new URLSearchParams({ format: "json", origin: "*", ...params })}`);
+    if (!r.ok) throw new Error(`Wikipedia: HTTP ${r.status}`);
+    return r.json();
+  };
+  const found = await get({ action: "query", list: "search", srsearch: question, srlimit: String(k) });
+  const titles = (found.query?.search || []).map((x) => x.title);
+  if (titles.length === 0) return [];
+  const pages = await get({ action: "query", prop: "extracts", exintro: "1", explaintext: "1",
+    exchars: "900", titles: titles.join("|") });
+  const byTitle = new Map(Object.values(pages.query?.pages || {}).map((p) => [p.title, p.extract || ""]));
+  return titles
+    .map((t) => ({ title: t, text: openingSentences(byTitle.get(t) || "", 600) }))
+    .filter((h) => h.text);
+}
