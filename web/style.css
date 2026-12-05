@@ -387,3 +387,13 @@ code, pre, .chips, .stream { font-variant-ligatures: none; }   /* keep <|user|> 
   cursor: pointer;
 }
 .theme-toggle:hover { border-color: var(--cobalt); }
+
+/* the settings panel: its contents shrink to the column instead of spilling out of it */
+.chat-side { min-width: 0; }
+.chat-side details, .chat-side details * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.chat-side select { width: 100%; font: inherit; padding: 4px 6px; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--rule); border-radius: var(--radius-s); }
+#c-search-row { display: grid; gap: 6px; }
+#c-search-row label { display: grid; gap: 4px; }
+#c-search-row small { font-size: .82rem; line-height: 1.35; }
+
