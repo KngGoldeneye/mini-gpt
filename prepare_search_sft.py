@@ -77,12 +77,20 @@ class BM25:
         return sorted(scores, key=lambda i: -scores[i])[:k]
 
 
-def example(rng, docs, i, bm25=None):
+def example(rng, docs, i, bm25=None, question_hard=False):
     d = docs[i]
     answer = first_sentence(d["x"])
     if len(answer) < 20:
         return None
-    if bm25 is not None:                    # hard: the others rank high for the title, too
+    question = rng.choice(QUESTIONS).format(t=d["t"])
+    if question_hard:                       # the others are what the page would retrieve for this very question
+        near = [j for j in bm25.top(question, 12) if j != i and docs[j]["t"] != d["t"]]
+        others = rng.sample(near[:6], 2) if len(near) >= 6 else rng.sample(near, min(2, len(near)))
+        while len(others) < 2:
+            j = rng.randrange(len(docs))
+            if j != i and j not in others:
+                others.append(j)
+    elif bm25 is not None:                  # hard: the others rank high for the title, too
         near = [j for j in bm25.top(d["t"], 12) if j != i and docs[j]["t"] != d["t"]]
         others = rng.sample(near[:6], 2) if len(near) >= 6 else rng.sample(near, min(2, len(near)))
         while len(others) < 2:
@@ -94,7 +102,6 @@ def example(rng, docs, i, bm25=None):
     hits = [d] + [docs[j] for j in others]
     rng.shuffle(hits)
     sources = "\n".join(f"[{k + 1}] {h['t']}: {h['x']}" for k, h in enumerate(hits))
-    question = rng.choice(QUESTIONS).format(t=d["t"])
     user = f"{SEARCH_PREFIX}\n{sources}\n\nQuestion: {question}"
     return f"<|user|>\n{user}\n<|assistant|>\n{answer}\n<|endoftext|>"
 
@@ -106,6 +113,8 @@ def main():
     ap.add_argument("--out_dir", default="data_pro")
     ap.add_argument("--n", type=int, default=12000, help="search examples")
     ap.add_argument("--hard", action="store_true", help="pick the other passages from close matches")
+    ap.add_argument("--question_hard", action="store_true",
+                    help="pick the other passages the page would retrieve for the question (use this, not --hard)")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 
@@ -114,10 +123,11 @@ def main():
         raw = gzip.decompress(raw)
     docs = json.loads(raw.decode("utf-8"))["docs"]
     rng = random.Random(a.seed)
-    bm25 = BM25(docs) if a.hard else None
-    print(f"index: {len(docs):,} articles" + (" | hard negatives" if a.hard else " | random negatives"), flush=True)
+    bm25 = BM25(docs) if (a.hard or a.question_hard) else None
+    kind = "question-retrieved negatives" if a.question_hard else ("hard negatives" if a.hard else "random negatives")
+    print(f"index: {len(docs):,} articles | {kind}", flush=True)
     picks = rng.sample(range(len(docs)), min(a.n, len(docs)))
-    search = [e for e in (example(rng, docs, i, bm25) for i in picks) if e]
+    search = [e for e in (example(rng, docs, i, bm25, a.question_hard) for i in picks) if e]
     rng.shuffle(search)
     n_val = max(1, len(search) // 20)
     s_val, s_train = search[:n_val], search[n_val:]
