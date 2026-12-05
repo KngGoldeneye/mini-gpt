@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--max_tokens", type=int, default=120)
     ap.add_argument("--index", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "search_index.json.gz"),
                     help="the bundled search index, the same one the page searches")
+    ap.add_argument("--passages", type=int, default=3,
+                    help="how many retrieved passages to show the model (3 is what the page shows; 1 tests picking)")
     ap.add_argument("--gold", action="store_true",
                     help="give the search items their own passages instead of what the page would retrieve (old behaviour)")
     a = ap.parse_args()
@@ -71,7 +73,7 @@ def main():
     for n, item in enumerate(items):
         passages = None
         if item["kind"] == "search" and bm25 is not None:
-            passages = page_passages(bm25, docs, item["question"])
+            passages = page_passages(bm25, docs, item["question"], a.passages)
         torch.manual_seed(n)
         reply, _ = generate.chat_reply(model, tok, "", user_text(item, passages), max_tokens=a.max_tokens,
                                        temperature=a.temperature, top_k=40, top_p=0.9,
