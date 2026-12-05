@@ -13,6 +13,24 @@
 
 export const MODELS = [
   {
+    id: "chat_360m",
+    engine: "onnx",                    // runs through onnx_engine.js on WebGPU, not gpt.js (no offline cache)
+    kind: "chat",
+    name: "Chat 360M",
+    label: "Chat 360M — GPU",
+    tagline: "A 360-million-parameter chat model from Hugging Face, about 23 times the size of v3 Plus, running on your computer’s GPU through ONNX Runtime Web. Ask it questions or for code and it replies in a chat. It needs an internet connection and a browser with WebGPU.",
+    training: "Not trained here. The page runs the public 4-bit ONNX conversion (onnx-community/SmolLM2-360M-Instruct-ONNX) of Hugging Face’s SmolLM2-360M-Instruct, without changing its weights.",
+    credit: "Based on SmolLM2-360M-Instruct by Hugging Face, licensed under Apache-2.0. ONNX conversion by the onnx-community project. Run with Transformers.js (Apache-2.0) and ONNX Runtime Web (MIT).",
+    license: "Apache-2.0",
+    welcome: "Ask a question or pick a starter below. I run on your GPU, so the first visit downloads about 300 MB and each visit downloads it again.",
+    presets: [
+      { label: "Code: reverse a list", prompt: "Write a Python function that reverses a list." },
+      { label: "Explain", prompt: "Explain what a Python generator is, with a short example." },
+      { label: "Compare", prompt: "What is the difference between a list and a tuple in Python?" },
+    ],
+    defaults: { temperature: 0.7, topK: 40, topP: 0.95, repetitionPenalty: 1.1, maxNew: 200 },
+  },
+  {
     id: "v3_plus",
     prefix: "model",
     name: "v3 Plus",
