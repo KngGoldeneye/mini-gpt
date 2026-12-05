@@ -1,6 +1,6 @@
 import { GPT, sample } from "./gpt.js";
 import { MODELS, DEFAULT_MODEL } from "./models.js";
-import { route, loadSearchIndex, searchPrompt, parseToolCall, resultTag, runToolCall } from "./tools.js";
+import { route, loadSearchIndex, searchPrompt, nextToolCall, resultTag } from "./tools.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -841,11 +841,10 @@ async function sendMessage(text) {
       reply.push(s.id);
       await feed([s.id]);
       if (useTools && toolsUsed.length < 3) {
-        const call = parseToolCall(tok.decode(reply).slice(scanned));
+        const call = nextToolCall(tok.decode(reply), scanned);
         if (call) {
-          const value = runToolCall(call.query);
-          toolsUsed.push(`${call.query} = ${value}`);
-          const tag = tok.encode(`\n${resultTag(value)}\n`);
+          toolsUsed.push(`${call.query} = ${call.value}`);
+          const tag = tok.encode(`\n${resultTag(call.value)}\n`);
           reply.push(...tag);
           await feed(tag);
           scanned = tok.decode(reply).length;

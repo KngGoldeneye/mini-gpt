@@ -12,7 +12,7 @@ searchPrompt), so they measure reading the passage, not retrieval. Every item is
 with the same seed, so two checkpoints are compared on equal terms. Writes
 <name>_eval.json next to this script's working directory.
 """
-import argparse, json, os, sys
+import argparse, json, os, re, sys
 
 import torch
 
@@ -20,6 +20,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import generate                                         # noqa: E402
 
 SEARCH_PREFIX = "Use these sources to answer."
+TOOL_CALL = re.compile(r"\[\[tool:\s*([^\[\]\n]{1,80}?)\s*\]\]")
+
+
+def norm_query(q):
+    return " ".join(q.lower().split()).rstrip("?!.").strip()
 
 
 def user_text(item):
@@ -46,9 +51,15 @@ def main():
         reply, _ = generate.chat_reply(model, tok, "", user_text(item), max_tokens=a.max_tokens,
                                        temperature=a.temperature, top_k=40, top_p=0.9,
                                        repetition_penalty=1.1)
-        # expect: at least one of these must appear (empty = no requirement); avoid: none may appear
-        ok = (not item["expect"] or any(w.lower() in reply.lower() for w in item["expect"])) \
-            and not any(w.lower() in reply.lower() for w in item.get("avoid", []))
+        if item["kind"] == "tool":
+            # the call must be one of the accepted queries; the page works out the value, so the
+            # model's own result text is not scored
+            m = TOOL_CALL.search(reply)
+            ok = bool(m) and norm_query(m.group(1)) in {norm_query(q) for q in item["expect_query"]}
+        else:
+            # expect: at least one of these must appear (empty = no requirement); avoid: none may appear
+            ok = (not item["expect"] or any(w.lower() in reply.lower() for w in item["expect"])) \
+                and not any(w.lower() in reply.lower() for w in item.get("avoid", []))
         passed.setdefault(item["kind"], []).append(ok)
         rows.append({"kind": item["kind"], "question": item["question"], "reply": reply, "pass": ok})
         print(f"{'PASS' if ok else 'fail'} [{item['kind']}] {item['question']}\n      {reply[:160]!r}", flush=True)

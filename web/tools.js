@@ -92,51 +92,63 @@ export function searchPrompt(question, hits) {
 
 // ---- More tools, all worked out by the page -------------------------------------------
 // route(text) answers a message directly when one of these tools fits it, and returns
-// { label, value, sentence } or null. The model never sees the answer as text it has to
-// produce: the page computes it. Each tool is exact and deterministic, so tests/tools_test.mjs
-// can check it without a model.
+// { label, value, sentence } or null. Each tool is exact and deterministic, so
+// tests/tools_test.mjs can check it without a model.
 
-const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ").replace(/[?!.]+$/, "").trim();
+// Lower case, degree signs and the word "degrees" removed, spaces collapsed, trailing ?!. removed.
+const norm = (s) => s.trim().toLowerCase().replace(/°/g, " ").replace(/\bdegrees?\b/g, " ")
+  .replace(/\s+/g, " ").replace(/[?!.]+$/, "").trim();
 
-// Length, mass and volume are stored as factors of one base unit (metre, gram, litre).
-const LENGTH = {
-  m: 1, meter: 1, meters: 1, metre: 1, metres: 1, km: 1000, kilometer: 1000, kilometers: 1000,
-  kilometre: 1000, kilometres: 1000, cm: 0.01, centimeter: 0.01, centimeters: 0.01, mm: 0.001,
-  mile: 1609.344, miles: 1609.344, mi: 1609.344, yard: 0.9144, yards: 0.9144, yd: 0.9144,
-  foot: 0.3048, feet: 0.3048, ft: 0.3048, inch: 0.0254, inches: 0.0254,
-};
-const MASS = {
-  g: 1, gram: 1, grams: 1, kg: 1000, kilogram: 1000, kilograms: 1000, mg: 0.001,
-  lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237,
-  oz: 28.349523125, ounce: 28.349523125, ounces: 28.349523125,
-};
-const VOLUME = {
-  l: 1, liter: 1, liters: 1, litre: 1, litres: 1, ml: 0.001, milliliter: 0.001, milliliters: 0.001,
-  cup: 0.2365882365, cups: 0.2365882365, pint: 0.473176473, pints: 0.473176473,
-  quart: 0.946352946, quarts: 0.946352946, gal: 3.785411784, gallon: 3.785411784, gallons: 3.785411784,
-};
-const TEMP = { c: "C", celsius: "C", f: "F", fahrenheit: "F", k: "K", kelvin: "K" };
+// Every unit name the page knows: name -> [kind, factor to the base unit (metre, gram, litre)].
+const UNITS = {};
+function addUnits(kind, factor, names) { for (const n of names) UNITS[n] = [kind, factor]; }
+addUnits("length", 1, ["m", "meter", "meters", "metre", "metres"]);
+addUnits("length", 1000, ["km", "kilometer", "kilometers", "kilometre", "kilometres"]);
+addUnits("length", 0.01, ["cm", "centimeter", "centimeters", "centimetre", "centimetres"]);
+addUnits("length", 0.001, ["mm", "millimeter", "millimeters", "millimetre", "millimetres"]);
+addUnits("length", 1609.344, ["mile", "miles", "mi"]);
+addUnits("length", 0.9144, ["yard", "yards", "yd", "yds"]);
+addUnits("length", 0.3048, ["foot", "feet", "ft"]);
+addUnits("length", 0.0254, ["inch", "inches"]);          // "in" is not a unit: it is the word in "3 miles in km"
+addUnits("mass", 1, ["g", "gram", "grams", "gramme", "grammes"]);
+addUnits("mass", 1000, ["kg", "kgs", "kilo", "kilos", "kilogram", "kilograms", "kilogramme", "kilogrammes"]);
+addUnits("mass", 0.001, ["mg", "milligram", "milligrams"]);
+addUnits("mass", 453.59237, ["lb", "lbs", "pound", "pounds"]);
+addUnits("mass", 28.349523125, ["oz", "ounce", "ounces"]);
+addUnits("volume", 1, ["l", "liter", "liters", "litre", "litres"]);
+addUnits("volume", 0.001, ["ml", "milliliter", "milliliters", "millilitre", "millilitres"]);
+addUnits("volume", 0.2365882365, ["cup", "cups"]);
+addUnits("volume", 0.473176473, ["pint", "pints"]);
+addUnits("volume", 0.946352946, ["quart", "quarts"]);
+addUnits("volume", 3.785411784, ["gal", "gallon", "gallons"]);
+const TEMP = { c: "C", celsius: "C", centigrade: "C", f: "F", fahrenheit: "F", k: "K", kelvin: "K" };
 const BASES = { binary: 2, bin: 2, octal: 8, oct: 8, decimal: 10, dec: 10, hex: 16, hexadecimal: 16 };
 const DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 // "3 miles in km", "convert 2.5 kg to lb", "what is 100 f in c"
 const CONVERT_RE = /^(?:convert\s+|what(?:'s| is)\s+)?(-?\d+(?:\.\d+)?)\s*([a-z]+)\s+(?:to|in|into)\s+([a-z]+)$/;
+// "how many pounds is 10 kg", "how many litres are in 2 gallons"
+const HOW_MANY_RE = /^how (?:many|much) ([a-z]+) (?:is|are)(?: in)? (-?\d+(?:\.\d+)?)\s*([a-z]+)$/;
 
 function toCelsius(x, u) { return u === "C" ? x : u === "F" ? (x - 32) * 5 / 9 : x - 273.15; }
 function fromCelsius(c, u) { return u === "C" ? c : u === "F" ? c * 9 / 5 + 32 : c + 273.15; }
 
+// x in unit a -> unit b, or null if the units don't measure the same thing
+function convertPair(x, a, b) {
+  if (TEMP[a] && TEMP[b]) return fromCelsius(toCelsius(x, TEMP[a]), TEMP[b]);
+  const ua = UNITS[a], ub = UNITS[b];
+  if (!ua || !ub || ua[0] !== ub[0]) return null;
+  return x * ua[1] / ub[1];
+}
+
 export function convertUnits(q) {
-  const m = CONVERT_RE.exec(norm(q));
-  if (!m) return null;
-  const x = Number(m[1]), a = m[2], b = m[3];
-  if (TEMP[a] && TEMP[b]) {
-    const v = fromCelsius(toCelsius(x, TEMP[a]), TEMP[b]);
-    return unitResult(x, a, v, b);
-  }
-  for (const table of [LENGTH, MASS, VOLUME]) {
-    if (table[a] !== undefined && table[b] !== undefined) return unitResult(x, a, x * table[a] / table[b], b);
-  }
-  return null;
+  const s = norm(q);
+  let x, a, b, m;
+  if ((m = CONVERT_RE.exec(s))) { x = Number(m[1]); a = m[2]; b = m[3]; }
+  else if ((m = HOW_MANY_RE.exec(s))) { b = m[1]; x = Number(m[2]); a = m[3]; }
+  else return null;
+  const v = convertPair(x, a, b);
+  return v === null ? null : unitResult(x, a, v, b);
 }
 
 function unitResult(x, a, v, b) {
@@ -161,10 +173,12 @@ export function baseConvert(q) {
 }
 
 // Clock and calendar questions, matched as whole phrases.
-const TIME_Q = new Set(["what time is it", "what's the time", "what is the time", "what time is it now",
-  "what's the current time", "what is the current time", "current time"]);
-const DATE_Q = new Set(["what's the date", "what is the date", "what's today's date", "what is today's date",
-  "what date is it", "what day is it", "what day is today", "today's date", "current date"]);
+const TIME_Q = new Set(["what time is it", "what time is it now", "what's the time", "what's the time now",
+  "what is the time", "what is the time now", "what's the current time", "what is the current time",
+  "current time", "tell me the time", "what time is it right now"]);
+const DATE_Q = new Set(["what's the date", "what is the date", "what's the date today", "what is the date today",
+  "what's today's date", "what is today's date", "what date is it", "what day is it", "what day is today",
+  "what is today", "today's date", "current date", "tell me the date"]);
 
 export function clockTool(text, now = new Date()) {
   const q = norm(text);
@@ -207,4 +221,12 @@ export const resultTag = (value) => `[[result: ${value}]]`;
 export function runToolCall(query, now = new Date()) {
   const r = route(query, now);
   return r ? r.value : "none";
+}
+
+// The next complete call in `text` at or after offset `from`, with the value the page works out:
+// { query, value, end } (end is an offset into `text`), or null.
+export function nextToolCall(text, from = 0, now = new Date()) {
+  const call = parseToolCall(text.slice(from));
+  if (!call) return null;
+  return { query: call.query, value: runToolCall(call.query, now), end: from + call.end };
 }

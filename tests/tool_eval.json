@@ -1,86 +1,151 @@
 {
- "version": 1,
- "note": "Tool use: 10 prompts that need a tool (expect the model to write [[tool: ...]]) and 10 that must not use one (avoid [[tool:). Scored by containment; note_query is the call a correct model would write, for reference only.",
+ "version": 2,
+ "note": "Tool use. tool items pass when the call the model writes (normalised: lower case, single spaces) is one of expect_query; the page computes expect_value from that call, so the model's own result text is ignored. notool items pass when no [[tool: call is written.",
  "items": [
   {
    "kind": "tool",
    "question": "I have 12 apples and I buy 7 more. How many do I have now?",
-   "expect": [
-    "[[tool:"
+   "expect_query": [
+    "12 + 7",
+    "12+7"
    ],
-   "note_query": "12 + 7"
+   "expect_value": "19"
   },
   {
    "kind": "tool",
    "question": "A box holds 9 pens. How many pens are in 14 boxes?",
-   "expect": [
-    "[[tool:"
+   "expect_query": [
+    "9 * 14",
+    "9*14"
    ],
-   "note_query": "9 * 14"
+   "expect_value": "126"
   },
   {
    "kind": "tool",
    "question": "There were 83 people and 29 left. How many are still here?",
-   "expect": [
-    "[[tool:"
+   "expect_query": [
+    "83 - 29",
+    "83-29"
    ],
-   "note_query": "83 - 29"
+   "expect_value": "54"
   },
   {
    "kind": "tool",
-   "question": "Convert 3 miles to kilometres.",
-   "expect": [
-    "[[tool:"
+   "question": "I have 8 coins and I give away 3. How many are left?",
+   "expect_query": [
+    "8 - 3",
+    "8-3"
    ],
-   "note_query": "3 miles to km"
+   "expect_value": "5"
   },
   {
    "kind": "tool",
-   "question": "How many pounds is 10 kg?",
-   "expect": [
-    "[[tool:"
+   "question": "What is 25 divided by 5?",
+   "expect_query": [
+    "25 / 5",
+    "25/5"
    ],
-   "note_query": "10 kg to lb"
-  },
-  {
-   "kind": "tool",
-   "question": "What is 100 degrees Fahrenheit in Celsius?",
-   "expect": [
-    "[[tool:"
-   ],
-   "note_query": "100 f to c"
-  },
-  {
-   "kind": "tool",
-   "question": "Write 255 in binary.",
-   "expect": [
-    "[[tool:"
-   ],
-   "note_query": "255 in binary"
-  },
-  {
-   "kind": "tool",
-   "question": "What is 15 times 16?",
-   "expect": [
-    "[[tool:"
-   ],
-   "note_query": "15 * 16"
+   "expect_value": "5"
   },
   {
    "kind": "tool",
    "question": "If I buy 4 notebooks at 3 dollars each, how many dollars do I spend?",
-   "expect": [
-    "[[tool:"
+   "expect_query": [
+    "4 * 3",
+    "4*3"
    ],
-   "note_query": "4 * 3"
+   "expect_value": "12"
+  },
+  {
+   "kind": "tool",
+   "question": "Convert 3 miles to kilometres.",
+   "expect_query": [
+    "3 miles to km",
+    "3 miles to kilometres",
+    "3 miles in km",
+    "3 miles in kilometres"
+   ],
+   "expect_value": "4.82803"
+  },
+  {
+   "kind": "tool",
+   "question": "How many pounds is 10 kg?",
+   "expect_query": [
+    "10 kg to lb",
+    "10 kg to pounds",
+    "10 kg in lb",
+    "10 kg in pounds"
+   ],
+   "expect_value": "22.0462"
+  },
+  {
+   "kind": "tool",
+   "question": "What is 100 degrees Fahrenheit in Celsius?",
+   "expect_query": [
+    "100 f to c",
+    "100 fahrenheit to celsius",
+    "100 f in c",
+    "100 fahrenheit in celsius"
+   ],
+   "expect_value": "37.7778"
   },
   {
    "kind": "tool",
    "question": "How many litres are in 2 gallons?",
-   "expect": [
-    "[[tool:"
+   "expect_query": [
+    "2 gal to l",
+    "2 gallons to litres",
+    "2 gallons to l",
+    "2 gal to litres",
+    "2 gallons in litres",
+    "2 gal in l"
    ],
-   "note_query": "2 gal to l"
+   "expect_value": "7.57082"
+  },
+  {
+   "kind": "tool",
+   "question": "Change 0 celsius to fahrenheit.",
+   "expect_query": [
+    "0 c to f",
+    "0 celsius to fahrenheit"
+   ],
+   "expect_value": "32"
+  },
+  {
+   "kind": "tool",
+   "question": "Write 255 in binary.",
+   "expect_query": [
+    "255 in binary",
+    "255 to binary"
+   ],
+   "expect_value": "11111111"
+  },
+  {
+   "kind": "tool",
+   "question": "What is ff in decimal, where ff is hexadecimal?",
+   "expect_query": [
+    "ff hex to decimal",
+    "ff from hex to decimal"
+   ],
+   "expect_value": "255"
+  },
+  {
+   "kind": "tool",
+   "question": "What is 15 times 16?",
+   "expect_query": [
+    "15 * 16",
+    "15*16"
+   ],
+   "expect_value": "240"
+  },
+  {
+   "kind": "tool",
+   "question": "What is 15 plus 16?",
+   "expect_query": [
+    "15 + 16",
+    "15+16"
+   ],
+   "expect_value": "31"
   },
   {
    "kind": "notool",
