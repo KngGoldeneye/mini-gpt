@@ -817,11 +817,12 @@ async function sendMessage(text) {
     if (chatEls.searchBox.checked && !chatEls.searchRow.hidden) {
       try {
         let hits = null, fallback = "";
+        const k = current?.searchPassages || 3;     // how many passages the model is shown
         if (chatEls.sourceBox.value === "live") {
-          try { hits = await liveWikipediaHits(text, 3); }
+          try { hits = await liveWikipediaHits(text, k); }
           catch { fallback = " (live Wikipedia unreachable; used the bundled copy)"; }
         }
-        if (!hits) hits = (await getSearchIndex()).search(text, 3);
+        if (!hits) hits = (await getSearchIndex()).search(text, k);
         if (hits.length) {
           modelText = searchPrompt(text, hits);
           srcNote = "sources: " + hits.map((h) => h.title).join("; ") + fallback;

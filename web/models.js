@@ -193,6 +193,7 @@ export const MODELS = [
     label: "v6 Chat Search — 35.6M Search Chatbot",
     kind: "chat",                      // multi-turn chat bubbles; <|user|> / <|assistant|> / <|endoftext|>
     search: true,                      // the Search option appears: passages from Simple Wikipedia go to the model
+    searchPassages: 1,                 // the model is shown only the best-matching passage: picking among several was its weak point
     tagline: "A 35.6-million-parameter chatbot, trained from the v5 Chat checkpoint on everyday chat and on questions answered from Simple Wikipedia passages. Turn on Search and it reads the passages closest to your question before answering. Compare it with v5 Chat Pro on the same question.",
     data: "Continued from v5 Chat: everyday chat conversations and search examples built from Simple English Wikipedia openings. For each search example, the two other passages are the ones the page would retrieve for that question, so the model learns to pick the right one from a realistic list.",
     training: "Fine-tuned from the v5 Chat checkpoint (step 1,000) with the loss counted on the assistant’s replies only, for 1,500 steps, learning rate 1e-4 decaying to 1e-5. The best checkpoint is the last one.",
