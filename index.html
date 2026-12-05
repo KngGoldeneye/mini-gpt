@@ -266,6 +266,12 @@
     <p>Trained with PyTorch, quantised to 8-bit integers (<span data-fill="size">16 MB</span>), then run here in plain JavaScript with no server. Code, data and training script: <a href="https://github.com/KngGoldeneye/mini-gpt">github.com/KngGoldeneye/mini-gpt</a>.</p>
   </footer>
 
+  <script type="importmap">
+  { "imports": {
+    "onnxruntime-web/webgpu": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.webgpu.bundle.min.mjs",
+    "onnxruntime-common": "https://cdn.jsdelivr.net/npm/onnxruntime-common@1.30.0/dist/esm/index.js"
+  } }
+  </script>
   <script type="module" src="web/app.js"></script>
   <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");</script>
 </body>

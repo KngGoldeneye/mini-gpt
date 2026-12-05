@@ -91,7 +91,8 @@ function modelInput() {
   return qaActive() ? format.template.replace("{prompt}", text.trim()) : text;
 }
 // Stop strings for the generated text (EOS is handled separately, as a token).
-const stopStrings = () => (format ? format.stop : [DOC_SEP]);
+let baseStops = [];            // extra stop strings for a raw-completion model (its registry "stop" list)
+const stopStrings = () => (format ? format.stop : [DOC_SEP, ...baseStops]);
 
 function renderQaPreview() {
   els.qaPreview.hidden = !qaActive();
@@ -508,8 +509,10 @@ function fill(name, value) {
 
 // Update every model-specific part of the page for `entry`, whose weights are `m`.
 function applyModel(entry, m) {
+  onnxActive = false;
   const prev = current;
   model = m; tok = m.tokenizer; current = entry;
+  baseStops = entry.kind === "base" ? (entry.stop || []) : [];
   format = entry.kind === "qa" ? (m.meta.prompt_format || entry.promptFormat)
          : entry.kind === "chat" ? chatFormat(m, entry) : null;
   const c0 = m.cfg;
@@ -593,6 +596,7 @@ async function switchTo(id) {
   const entry = MODELS.find((e) => e.id === id && available.get(e.id)) || MODELS.find((e) => e.id === DEFAULT_MODEL);
   const ticket = ++switching;
   await Promise.all([stopRunning(), stopChat()]);
+  if (entry.engine === "onnx") { await switchToOnnx(entry, ticket); return; }
   els.modelSelect.value = entry.id;
   els.go.disabled = els.step.disabled = true;
   els.loadNote.textContent = loaded.has(entry.id) ? "" : `Loading ${entry.name}…`;
@@ -614,9 +618,128 @@ async function switchTo(id) {
   }
 }
 
+// ---------------------------------------------------------------- SmolLM2 (engine: onnx, see onnx_engine.js)
+// This model runs on the GPU through ONNX Runtime Web, not gpt.js. It has no token inspector or
+// attention view. Its files are loaded only when picked, and never kept in the browser's storage.
+let onnxActive = false;
+let onnxEngine = null;                 // the onnx_engine.js module, once loaded
+const onnxChat = [];                   // the conversation sent to the model: {role, content}
+
+async function switchToOnnx(entry, ticket) {
+  els.modelSelect.value = entry.id;
+  els.go.disabled = els.step.disabled = true;
+  els.loadNote.textContent = `Loading ${entry.name}…`;
+  try {
+    if (!navigator.onLine) throw new Error("it needs an internet connection to download its files.");
+    const eng = await import("./onnx_engine.js");
+    await eng.loadSmolLM2((msg) => { if (ticket === switching) els.loadNote.textContent = `Loading ${entry.name}… ${msg}`; });
+    if (ticket !== switching) return;
+    onnxEngine = eng;
+    enterOnnx(entry);
+    els.loadNote.textContent = "";
+    if (location.hash !== `#model=${entry.id}`) history.replaceState(null, "", `#model=${entry.id}`);
+  } catch (err) {
+    console.error(err);
+    if (ticket !== switching) return;
+    els.loadNote.textContent = `${entry.name} didn’t load: ${err.message}`;
+    if (current) els.modelSelect.value = current.id;
+  } finally {
+    if (ticket === switching) setRunning(false);
+  }
+}
+
+function enterOnnx(entry) {
+  onnxActive = true;
+  current = entry;
+  format = null;
+  baseStops = [];
+  onnxChat.length = 0;
+  document.title = `mini-gpt ${entry.name}, opened up`;
+  els.lede.textContent = entry.tagline;
+  els.stats.textContent = "This chat model runs on your GPU through ONNX Runtime Web rather than the page’s own engine, so the token inspector and attention view are not available for it.";
+  els.card.name.textContent = entry.label;
+  els.card.kind.textContent = "chatbot";
+  els.card.kind.className = "kind qa";
+  els.card.arch.textContent = "Llama-style, 32 layers, 15 attention heads (5 key/value heads), 4,096-token window";
+  els.card.params.textContent = "361.8 million";
+  els.card.vocab.textContent = "49,152 BPE tokens";
+  els.card.val.textContent = "Not measured on this page";
+  els.card.size.textContent = "About 300 MB of 4-bit weights, downloaded from Hugging Face on each visit";
+  els.card.data.textContent = entry.credit;
+  els.card.train.textContent = entry.training;
+  setupOnnxChat(entry);
+}
+
+function setupOnnxChat(entry) {
+  Object.assign(C, { fed: [], pending: null, stopReq: false, markers: null, endIds: new Set() });
+  for (const el of chatEls.thread.querySelectorAll(".msg")) el.remove();
+  chatEls.welcome.hidden = false;
+  chatEls.modes.hidden = true;                    // no inspector for this model
+  chatEls.view.hidden = false;
+  chatEls.inspect.hidden = true;
+  chatEls.searchRow.hidden = true;
+  chatEls.searchBox.checked = false;
+  chatEls.welcomeH.textContent = `Hi! I’m ${entry.name}.`;
+  chatEls.welcomeP.textContent = entry.welcome;
+  chatEls.starters.textContent = "";
+  for (const p of entry.presets) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = p.prompt; b.dataset.starter = p.prompt;
+    b.addEventListener("click", () => sendMessage(p.prompt));
+    chatEls.starters.append(b);
+  }
+  chatEls.input.placeholder = `Message ${entry.name}…`;
+  chatEls.input.disabled = chatEls.send.disabled = false;
+  const d = entry.defaults, set = (el, v) => { el.value = v; el.dispatchEvent(new Event("input")); };
+  set(chatEls.temp, d.temperature); set(chatEls.topk, d.topK); set(chatEls.topp, d.topP);
+  set(chatEls.rep, d.repetitionPenalty); set(chatEls.len, Math.min(d.maxNew, +chatEls.len.max));
+  if (matchMedia("(max-width: 1000px)").matches) chatEls.settings.open = false;
+  chatEls.meter.textContent = "";
+  setMode("chat");
+}
+
+async function sendOnnx(text) {
+  text = text.trim();
+  if (!text || C.busy || S.running || !onnxEngine) return;
+  setChatBusy(true);
+  C.stopReq = false;
+  bubble("user", text);
+  const out = bubble("assistant");
+  out.classList.add("thinking");
+  onnxChat.push({ role: "user", content: text });
+  try {
+    out.classList.remove("thinking");
+    out.classList.add("typing");
+    const res = await onnxEngine.reply(onnxChat, chatSettings(), (t) => { out.textContent = t; }, () => C.stopReq);
+    out.textContent = res.text || "(no reply; try asking again)";
+    if (res.broken) {
+      onnxChat.pop();                             // the reply can't be trusted, so it is not kept in the conversation
+      out.append(srcDiv("The GPU returned unusable output for this reply. Try another browser or computer, or pick another model."));
+    } else {
+      onnxChat.push({ role: "assistant", content: res.text });
+      if (res.stopped) {
+        const note = document.createElement("span");
+        note.className = "cut-note";
+        note.textContent = " (stopped)";
+        out.append(note);
+      }
+    }
+  } catch (err) {
+    console.error(err);
+    onnxChat.pop();
+    out.textContent = `Something went wrong: ${err.message}`;
+  } finally {
+    out.classList.remove("thinking", "typing");
+    chatEls.thread.scrollTop = chatEls.thread.scrollHeight;
+    setChatBusy(false);
+    if (!chatEls.view.hidden) chatEls.input.focus();
+  }
+}
+
 // Which models are on the server? A model is "coming soon" until web/<prefix>.json exists.
 async function probe() {
   await Promise.all(MODELS.map(async (e) => {
+    if (e.engine === "onnx") { available.set(e.id, true); return; }   // no files on the server; checked when picked
     try {
       const r = await fetch(`web/${e.prefix}.json`, { method: "HEAD", cache: "no-cache" });
       available.set(e.id, r.ok);
@@ -751,6 +874,7 @@ function bubble(role, text = "") {
 }
 
 function updateMeter() {
+  if (onnxActive) { chatEls.meter.textContent = ""; return; }
   const W = model.cfg.block_size, n = C.fed.length;
   chatEls.meter.textContent = n <= W
     ? `Context: ${fmtInt(n)} of ${fmtInt(W)} tokens`
@@ -760,7 +884,7 @@ function updateMeter() {
 
 function setChatBusy(on) {
   C.busy = on;
-  chatEls.send.disabled = on || !C.endIds.size;
+  chatEls.send.disabled = on || (!onnxActive && !C.endIds.size);
   chatEls.stop.hidden = !on;
   chatEls.newChat.disabled = on;
   chatEls.toInspector.disabled = on;
@@ -791,6 +915,7 @@ async function feed(ids) {
 }
 
 async function sendMessage(text) {
+  if (onnxActive) return sendOnnx(text);
   text = text.trim().replace(/<\|/g, "< |");      // typed text can't fake a chat marker
   if (!text || C.busy || S.running || !model || !C.endIds.size) return;
   const m = model;
@@ -879,6 +1004,13 @@ async function sendMessage(text) {
 
 function newChat() {
   if (C.busy) return;
+  if (onnxActive) {
+    onnxChat.length = 0;
+    for (const el of chatEls.thread.querySelectorAll(".msg")) el.remove();
+    chatEls.welcome.hidden = false;
+    chatEls.input.focus();
+    return;
+  }
   Object.assign(C, { fed: [], pending: null });
   if (owner === "chat") { model.reset(); owner = null; }
   for (const el of chatEls.thread.querySelectorAll(".msg")) el.remove();
