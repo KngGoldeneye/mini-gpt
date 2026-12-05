@@ -26,3 +26,5 @@ checkpoints_image/
 data_video/
 checkpoints_video/
 logs_*.txt
+data_mnist/
+checkpoints_mnist/

@@ -41,6 +41,7 @@ def parse_args():
     ap.add_argument("--steps", type=int, default=100000)
     ap.add_argument("--minutes", type=float, default=0, help="stop after this many wall-clock minutes (0 = no limit); saves a checkpoint")
     ap.add_argument("--ema", type=float, default=0.9999)
+    ap.add_argument("--flip", type=float, default=0.5, help="prob. of a horizontal flip per sample (use 0 for digits)")
     ap.add_argument("--cfg_drop", type=float, default=0.1, help="prob. of replacing the label with the null label")
     ap.add_argument("--log_every", type=int, default=100)
     ap.add_argument("--ckpt_every", type=int, default=5000)
@@ -133,7 +134,7 @@ def main():
     while step < args.steps:
         idx = torch.randint(0, images.shape[0], (args.batch,), device=device)
         x = to_model_range(images[idx])
-        flip = torch.rand(args.batch, device=device) < 0.5
+        flip = torch.rand(args.batch, device=device) < args.flip
         x = torch.where(flip[:, None, None, None], x.flip(-1), x)
         y = labels[idx].clone()
         y[torch.rand(args.batch, device=device) < args.cfg_drop] = num_classes  # null label
