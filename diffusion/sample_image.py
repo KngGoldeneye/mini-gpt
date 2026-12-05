@@ -5,15 +5,13 @@
 """
 import argparse
 
-import torch
-import torchvision.utils as vutils
+import os
 
+import torch
+
+from diffusion import video
 from diffusion.gaussian import Diffusion
 from diffusion.unet import UNet, UNetConfig
-
-CIFAR10_NAMES = ["airplane", "automobile", "bird", "cat", "deer",
-                 "dog", "frog", "horse", "ship", "truck"]
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -24,6 +22,8 @@ def main():
     ap.add_argument("--steps", type=int, default=50, help="DDIM steps (more = slower, usually better)")
     ap.add_argument("--eta", type=float, default=0.0, help="0 = deterministic DDIM, 1 = DDPM-like noise")
     ap.add_argument("--guidance", type=float, default=2.0, help="classifier-free guidance scale (1 = no guidance)")
+    ap.add_argument("--gif_dir", default="", help="video checkpoints: also write one animated GIF per clip here")
+    ap.add_argument("--fps", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
@@ -41,9 +41,15 @@ def main():
     y = torch.tensor(classes, device=device).repeat_interleave(args.per_class)
     x = diffusion.sample(model, y, (len(y), cfg.in_ch, cfg.img_size, cfg.img_size),
                          steps=args.steps, eta=args.eta, guidance=args.guidance, generator=g)
-    vutils.save_image((x + 1) / 2, args.out, nrow=args.per_class)
-    names = [CIFAR10_NAMES[c] if cfg.num_classes == 10 else str(c) for c in classes]
-    print(f"wrote {args.out}: rows = {names}, step {ck['step']}")
+    frames = ck.get("frames", 1)
+    video.save_grid((x + 1) / 2, args.out, frames=frames, nrow=args.per_class)
+    if frames > 1 and args.gif_dir:
+        os.makedirs(args.gif_dir, exist_ok=True)
+        clips = video.split_frames((x + 1) / 2, frames).reshape(len(y), frames, 1, cfg.img_size, cfg.img_size)
+        for i, c in enumerate(clips):
+            video.save_gif(c, os.path.join(args.gif_dir, f"clip_{i:03d}_digit{int(y[i])}.gif"), fps=args.fps)
+        print(f"wrote {len(clips)} GIFs to {args.gif_dir}")
+    print(f"wrote {args.out}: class ids per row = {classes}, step {ck['step']}")
 
 
 if __name__ == "__main__":

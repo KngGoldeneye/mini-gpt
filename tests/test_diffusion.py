@@ -1,13 +1,16 @@
-"""Tests for the image diffusion model. Run from the repo root:
+"""Tests for the image and video diffusion code. Run from the repo root:
   python -m unittest tests.test_diffusion -v
 Runs on CPU in a few seconds using a tiny network.
 """
 import unittest
 
+import numpy as np
 import torch
 
 from diffusion.gaussian import Diffusion, make_alpha_bar
+from diffusion.prepare_video import make_clips
 from diffusion.unet import UNet, UNetConfig
+from diffusion.video import split_frames
 
 
 def tiny_cfg(**kw):
@@ -92,6 +95,27 @@ class DiffusionTests(unittest.TestCase):
             self.assertEqual(x.shape, (4, 3, 16, 16))
             self.assertTrue(torch.isfinite(x).all())
             self.assertTrue(x.min() >= -1 and x.max() <= 1)
+
+
+class VideoTests(unittest.TestCase):
+    def test_split_frames_is_clip_major(self):
+        x = torch.arange(2 * 3 * 2 * 2, dtype=torch.float32).reshape(2, 3, 2, 2)  # B=2, T=3, C=1
+        f = split_frames(x, 3)
+        self.assertEqual(f.shape, (6, 1, 2, 2))
+        self.assertTrue(torch.equal(f[0, 0], x[0, 0]))
+        self.assertTrue(torch.equal(f[3, 0], x[1, 0]))
+
+    def test_moving_digits_clips_move_and_are_labelled(self):
+        digits = np.zeros((5, 20, 20), dtype=np.uint8)
+        digits[:, 5:15, 5:15] = 255
+        labels = np.arange(5)
+        clips, y = make_clips(digits, labels, n=8, frames=4, seed=1)
+        self.assertEqual(clips.shape, (8, 32, 32, 4))
+        self.assertEqual(y.shape, (8,))
+        self.assertTrue(clips.max() == 255 and clips.min() == 0)
+        # The digit moves: consecutive frames differ for most clips.
+        moved = [(clips[i, :, :, 0] != clips[i, :, :, 1]).any() for i in range(8)]
+        self.assertTrue(sum(moved) >= 6)
 
 
 if __name__ == "__main__":

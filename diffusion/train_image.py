@@ -17,8 +17,8 @@ import time
 
 import numpy as np
 import torch
-import torchvision.utils as vutils
 
+from diffusion import video
 from diffusion.gaussian import Diffusion
 from diffusion.unet import UNet, UNetConfig
 
@@ -44,6 +44,7 @@ def parse_args():
     ap.add_argument("--log_every", type=int, default=100)
     ap.add_argument("--ckpt_every", type=int, default=5000)
     ap.add_argument("--sample_every", type=int, default=10000)
+    ap.add_argument("--frames", type=int, default=1, help="frames per clip (video); the data holds frames*channels channels")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return ap.parse_args()
@@ -60,7 +61,7 @@ def to_model_range(u8):
     return u8.float() / 127.5 - 1.0
 
 
-def save_ckpt(path, model_ema, cfg, step, optim, diffusion):
+def save_ckpt(path, model_ema, cfg, step, optim, diffusion, frames):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     torch.save({
@@ -68,19 +69,20 @@ def save_ckpt(path, model_ema, cfg, step, optim, diffusion):
         "model_cfg": cfg.to_dict(),
         "diffusion": {"T": diffusion.T, "schedule": diffusion.schedule},
         "step": step,
+        "frames": frames,
         "optim": optim.state_dict(),
     }, tmp)
     os.replace(tmp, path)
 
 
 @torch.no_grad()
-def save_samples(model, diffusion, path, device, per_class=8, steps=50, guidance=2.0):
+def save_samples(model, diffusion, path, device, frames=1, per_class=8, steps=50, guidance=2.0):
     model.eval()
     ncls = model.cfg.num_classes
     y = torch.arange(ncls, device=device).repeat_interleave(per_class)
     x = diffusion.sample(model, y, (len(y), model.cfg.in_ch, model.cfg.img_size, model.cfg.img_size),
                          steps=steps, guidance=guidance)
-    vutils.save_image((x + 1) / 2, path, nrow=per_class)
+    video.save_grid((x + 1) / 2, path, frames=frames, nrow=per_class)
     model.train()
 
 
@@ -91,12 +93,13 @@ def main():
     use_amp = device.type == "cuda"
 
     images, labels, num_classes = load_data(args.data, device)
-    print(f"data: {tuple(images.shape)}, {num_classes} classes, device {device}")
+    print(f"data: {tuple(images.shape)}, {num_classes} classes, frames {args.frames}, device {device}")
 
     if args.resume:
         ck = torch.load(args.resume, map_location=device)
         cfg = UNetConfig.from_dict(ck["model_cfg"])
         step0 = ck["step"]
+        frames = ck.get("frames", 1)
     else:
         cfg = UNetConfig(img_size=images.shape[-1], in_ch=images.shape[1], ch=args.ch,
                          ch_mult=tuple(int(v) for v in args.ch_mult.split(",")),
@@ -104,6 +107,7 @@ def main():
                          attn_res=tuple(int(v) for v in args.attn_res.split(",") if v),
                          dropout=args.dropout, num_classes=num_classes)
         ck, step0 = None, 0
+        frames = args.frames
 
     model = UNet(cfg).to(device)
     if ck is not None:
@@ -164,9 +168,9 @@ def main():
             t0, run_loss, run_n = time.time(), 0.0, 0
 
         if step % args.ckpt_every == 0 or step == args.steps:
-            save_ckpt(last_path, ema, cfg, step, optim, diffusion)
+            save_ckpt(last_path, ema, cfg, step, optim, diffusion, frames)
         if step % args.sample_every == 0 or step == args.steps:
-            save_samples(ema, diffusion, os.path.join(args.out, f"samples_{step:07d}.png"), device)
+            save_samples(ema, diffusion, os.path.join(args.out, f"samples_{step:07d}.png"), device, frames=frames)
 
     print(f"done at step {step}; checkpoint {last_path}")
 
