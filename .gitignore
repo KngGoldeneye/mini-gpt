@@ -25,3 +25,4 @@ data_image/
 checkpoints_image/
 data_video/
 checkpoints_video/
+logs_*.txt

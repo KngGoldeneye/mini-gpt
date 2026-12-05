@@ -39,6 +39,7 @@ def parse_args():
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--steps", type=int, default=100000)
+    ap.add_argument("--minutes", type=float, default=0, help="stop after this many wall-clock minutes (0 = no limit); saves a checkpoint")
     ap.add_argument("--ema", type=float, default=0.9999)
     ap.add_argument("--cfg_drop", type=float, default=0.1, help="prob. of replacing the label with the null label")
     ap.add_argument("--log_every", type=int, default=100)
@@ -126,7 +127,7 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     last_path = os.path.join(args.out, "last.pt")
     step = step0
-    t0 = time.time()
+    t0 = start_time = time.time()
     run_loss, run_n = 0.0, 0
 
     while step < args.steps:
@@ -167,10 +168,15 @@ def main():
                   f"{args.log_every / max(el, 1e-6):.2f} it/s", flush=True)
             t0, run_loss, run_n = time.time(), 0.0, 0
 
-        if step % args.ckpt_every == 0 or step == args.steps:
+        out_of_time = args.minutes > 0 and time.time() - start_time > args.minutes * 60
+        last = step == args.steps or out_of_time
+        if step % args.ckpt_every == 0 or last:
             save_ckpt(last_path, ema, cfg, step, optim, diffusion, frames)
-        if step % args.sample_every == 0 or step == args.steps:
+        if step % args.sample_every == 0 or last:
             save_samples(ema, diffusion, os.path.join(args.out, f"samples_{step:07d}.png"), device, frames=frames)
+        if out_of_time:
+            print(f"time limit of {args.minutes} min reached", flush=True)
+            break
 
     print(f"done at step {step}; checkpoint {last_path}")
 
