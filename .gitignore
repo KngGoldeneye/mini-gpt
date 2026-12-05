@@ -19,3 +19,9 @@ checkpoints_pro/
 
 # Scratch copy of third-party LemAI web code, not part of the project
 scratch_lemhand/
+
+# diffusion (image and video models)
+data_image/
+checkpoints_image/
+data_video/
+checkpoints_video/
