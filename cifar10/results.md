@@ -1,0 +1,28 @@
+# CIFAR-10 class-conditional diffusion: CPU training results
+
+## Run
+- Command: `python3 -m diffusion.train_image --data data_image/cifar10_train.npz --ch 32 --ch_mult 1,2,2 --attn_res 16 --batch 32 --lr 5e-4 --warmup 200 --ema 0.999 --minutes 60 --log_every 200 --sample_every 2000 --ckpt_every 500 --out checkpoints_image`
+- Model: 1.63M parameters (U-Net, base 32 channels, multipliers 1,2,2, attention at 16x16)
+- Hardware: 4 CPU cores, no GPU
+- Data: CIFAR-10 train split, 50,000 images (`diffusion/prepare_cifar.py`)
+- Wall-clock: stopped by `--minutes 60` at 60.0 min (started about 02:33 UTC, finished 03:33 UTC)
+- Steps reached: **9,394** (about 2.6 steps/s on average)
+
+## Loss
+- The log reports the loss of a single batch every 200 steps, so it is noisy.
+- Last logged values: step 9000 = 0.0628, step 9200 = 0.0607.
+- Typical range over the last 4,000 steps: about 0.06 to 0.066.
+- Early values: step 200 = 0.496, step 400 = 0.090.
+- The loss plateaued early and drifted only slightly afterwards. It is a noisy per-batch value, not a validation metric.
+
+## Samples
+- Command: `python3 -m diffusion.sample_image --ckpt checkpoints_image/last.pt --out samples/cifar10_grid.png --per_class 8 --steps 50 --guidance 2 --raw_out samples_raw.npz`
+- Grid: `samples/cifar10_grid.png`. One row per class (0 to 9, airplane through truck), 8 samples per row.
+- What it shows, honestly: the samples are not recognisable CIFAR-10 objects. Most are saturated colour fields with high-frequency noise or swirling texture. A few cells have smoother colour blobs, and some rows have a faint centre-of-frame shape, but none reads clearly as an airplane, car, animal or truck. The classes do not visibly differ from each other.
+- Conclusion: after about 9,400 steps at this size on CPU, the model has learned colour and rough texture statistics but not object shapes. The output does not look good, and this run should not be read as a working CIFAR-10 generator.
+
+## Limits of this run
+- 1.63M parameters, not the 20M default. The default is not trainable on CPU in an hour.
+- About 9,400 steps at batch 32 is roughly 6 epochs. Diffusion models on CIFAR-10 usually need hundreds of thousands of steps.
+- Intermediate sample grids were written at steps 2000, 4000, 6000, 8000 and 9394 (in `checkpoints_image/`, not committed).
+- No FID or other quantitative evaluation was run.
