@@ -66,6 +66,32 @@ Per class, match rate at 8,840 → 13,601 steps:
 Raw numbers: `mnist/samples/mnist_scores.json` (13,601 steps). The 8,840-step file is kept as
 `mnist/samples/mnist_scores_step8840.json`.
 
+### Long run: final checkpoint at step 14,000
+
+The long run was meant to go to about 9:15am PST. It stopped twice when the container
+restarted: once at step 14,300 (04:09 UTC) after resuming from 13,601, and again at step
+14,400 (06:08 UTC) after resuming from 14,000. The newest checkpoint is therefore step
+14,000 (saved 04:06 UTC). Results below are from that checkpoint.
+
+| Metric | 8,840 steps | 13,601 steps | 14,000 steps (final) |
+|---|---|---|---|
+| Fraction predicted as the requested class | 85.0% (68 of 80) | 92.5% (74 of 80) | **92.5%** (74 of 80) |
+| Mean max-probability | 0.943 | 0.954 | **0.954** |
+| Mean probability of the requested class | 0.824 | 0.880 | 0.880 |
+| Training loss (logged at that step) | 0.040 (mean of last 100 steps) | 0.039 (mean of last 100 steps) | 0.0387 (single logged value at step 14,000) |
+
+Per class at 14,000 steps, match rate: 0 0.875, 1 1.00, 2 1.00, 3 0.875, 4 1.00,
+5 0.875, 6 1.00, 7 0.875, 8 1.00, 9 0.75. The 13,601-step grid and scores are kept as
+`mnist/samples/mnist_grid_10x8_step13601.png` and `mnist/samples/mnist_scores_step13601.json`.
+
+Going from 13,601 to 14,000 steps changed nothing measurable on this 80-sample set.
+The gain from the resume is therefore established only up to about 13.6k steps. The
+long run's remaining hours were lost to the restarts, so no further steps were trained.
+
+Checkpoints: the step-14,000 weights are on the `claude/mnist-checkpoints` branch as
+`mnist_checkpoint/last.pt`. The hourly commits planned for the long run never ran, so
+that is the only checkpoint on GitHub past 13,601.
+
 ### Caveats
 
 - 13.6k steps is still short for a diffusion model. The samples are recognisable; the
