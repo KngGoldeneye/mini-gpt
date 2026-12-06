@@ -1,21 +1,21 @@
 # CIFAR-10 resumed training progress
 
-Updated: 2026-12-06 13:36 PST (Pacific)
+Updated: 2026-12-06 14:06 PST (Pacific)
 
 ```
-step 146600 loss 0.0558 lr 1.22e-04 2.77 it/s
-step 146800 loss 0.0575 lr 1.19e-04 2.60 it/s
-step 147000 loss 0.0562 lr 1.16e-04 2.86 it/s
-step 147200 loss 0.0591 lr 1.13e-04 2.57 it/s
-step 147400 loss 0.0571 lr 1.11e-04 2.68 it/s
-step 147600 loss 0.0570 lr 1.08e-04 2.49 it/s
-step 147800 loss 0.0582 lr 1.04e-04 2.49 it/s
-step 148000 loss 0.0572 lr 1.01e-04 2.48 it/s
-step 148200 loss 0.0554 lr 9.86e-05 2.57 it/s
-step 148400 loss 0.0568 lr 9.58e-05 2.57 it/s
-step 148600 loss 0.0572 lr 9.29e-05 2.49 it/s
-step 148800 loss 0.0558 lr 9.01e-05 2.57 it/s
-step 149000 loss 0.0581 lr 8.74e-05 2.56 it/s
-step 149200 loss 0.0559 lr 8.44e-05 2.32 it/s
-step 149400 loss 0.0574 lr 8.17e-05 2.54 it/s
+step 151200 loss 0.0580 lr 5.80e-05 2.62 it/s
+step 151400 loss 0.0573 lr 5.57e-05 2.58 it/s
+step 151600 loss 0.0560 lr 5.36e-05 2.77 it/s
+step 151800 loss 0.0564 lr 5.14e-05 2.55 it/s
+step 152000 loss 0.0562 lr 4.94e-05 2.72 it/s
+step 152200 loss 0.0573 lr 4.74e-05 2.70 it/s
+step 152400 loss 0.0569 lr 4.54e-05 2.65 it/s
+step 152600 loss 0.0576 lr 4.33e-05 2.59 it/s
+step 152800 loss 0.0563 lr 4.14e-05 2.62 it/s
+step 153000 loss 0.0572 lr 3.94e-05 2.47 it/s
+step 153200 loss 0.0574 lr 3.75e-05 2.66 it/s
+step 153400 loss 0.0570 lr 3.58e-05 2.71 it/s
+step 153600 loss 0.0579 lr 3.40e-05 2.64 it/s
+step 153800 loss 0.0556 lr 3.23e-05 2.65 it/s
+step 154000 loss 0.0577 lr 3.07e-05 2.82 it/s
 ```
