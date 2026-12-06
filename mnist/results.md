@@ -92,6 +92,43 @@ Checkpoints: the step-14,000 weights are on the `claude/mnist-checkpoints` branc
 `mnist_checkpoint/last.pt`. The hourly commits planned for the long run never ran, so
 that is the only checkpoint on GitHub past 13,601.
 
+### Continued training, final checkpoint at step 14,500
+
+The run was resumed twice more after step 14,000, and both times the processes stopped
+after a few minutes. A restart at about 06:08 UTC stopped it at 14,400, and a restart at
+about 18:23 UTC stopped it at 14,500. The final checkpoint is step 14,500. There was not
+enough time left before the 3pm PST deadline to resume a third time.
+
+Scores below are on 500 samples (50 per class, guidance 2, seed 1), which is the same
+setup for every row in this table.
+
+| Checkpoint | Match rate (500) | Mean max-probability (500) |
+|---|---|---|
+| Step 14,000 | 91.6% | 0.957 |
+| Step 14,500 (final) | **91.6%** | **0.958** |
+
+Final training loss at step 14,500: 0.0385 (single logged value).
+Per class at 14,500: 0 0.92, 1 0.94, 2 0.94, 3 0.90, 4 0.88, 5 0.94, 6 0.90, 7 0.92, 8 0.98, 9 0.84.
+
+Guidance sweep at step 14,000 (500 samples each, seed 1):
+
+| Guidance | Match rate | Mean max-probability |
+|---|---|---|
+| 1.5 | 90.0% | 0.947 |
+| 2 (default) | 91.6% | 0.957 |
+| 3 | 92.8% | 0.962 |
+| 4 | 93.4% | 0.962 |
+
+The match rate rises with guidance, but the step from 3 to 4 is within noise (about
+±1.2 points with 500 samples). The default was kept at 2 so results stay comparable.
+Raw scores are in `mnist/samples/guidance_sweep_step14000_*.json` and
+`mnist/samples/mnist_scores_step14500_500.json`.
+
+Overall: after 8,840 steps the match rate was 85% (80 samples), and it stayed at about
+91–92% from 13,601 steps onwards. More steps did not give a clear further gain.
+
+Final checkpoint: the step-14,500 weights are on the `claude/mnist-checkpoints` branch.
+
 ### Caveats
 
 - 13.6k steps is still short for a diffusion model. The samples are recognisable; the
