@@ -12,6 +12,7 @@ rebuild the network, so sample_image.py needs only the checkpoint path.
 """
 import argparse
 import copy
+import math
 import os
 import time
 
@@ -39,6 +40,8 @@ def parse_args():
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--steps", type=int, default=100000)
+    ap.add_argument("--resume_dropout", type=float, default=None, help="override dropout when resuming (the checkpoint stores the old value)")
+    ap.add_argument("--decay", action="store_true", help="cosine-decay the learning rate to zero by the --minutes limit")
     ap.add_argument("--minutes", type=float, default=0, help="stop after this many wall-clock minutes (0 = no limit); saves a checkpoint")
     ap.add_argument("--ema", type=float, default=0.9999)
     ap.add_argument("--flip", type=float, default=0.5, help="prob. of a horizontal flip per sample (use 0 for digits)")
@@ -100,6 +103,8 @@ def main():
     if args.resume:
         ck = torch.load(args.resume, map_location=device)
         cfg = UNetConfig.from_dict(ck["model_cfg"])
+        if args.resume_dropout is not None:
+            cfg.dropout = args.resume_dropout
         step0 = ck["step"]
         frames = ck.get("frames", 1)
     else:
@@ -140,6 +145,9 @@ def main():
         y[torch.rand(args.batch, device=device) < args.cfg_drop] = num_classes  # null label
 
         lr = args.lr * min(1.0, (step + 1) / args.warmup)
+        if args.decay and args.minutes > 0:
+            frac = min(1.0, (time.time() - start_time) / (args.minutes * 60))
+            lr *= 0.5 * (1.0 + math.cos(math.pi * frac))
         for g in optim.param_groups:
             g["lr"] = lr
 
