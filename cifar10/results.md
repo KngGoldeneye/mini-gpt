@@ -33,3 +33,9 @@
 - Final grid: `samples/cifar10_grid_step117k.png` (same sampling settings: 50 DDIM steps, guidance 2, 8 per class).
 - Honest description: compared with the 9.4k grid, several cells now show clearer silhouettes. Some look like vehicles (red and blue cars or trucks in the automobile and truck rows), and some look like animal shapes on green backgrounds, which could be horses or deer. Most cells are still textured noise or colour fields. The classes are still not reliable: an animal-looking silhouette does not reliably land in the animal rows. This is a partial improvement, not a working CIFAR-10 generator.
 - Checkpoints are committed hourly to `cifar10/checkpoints/last.pt` at the user's request (each ~20 MB; the git history is now several hundred MB).
+
+## Decay run (dropout 0, cosine LR decay to zero, to step 160,256)
+- Resumed from step 117,066 with `--resume_dropout 0 --decay --minutes 285`. Dropout was set to 0 and the learning rate cosine-decayed from 5e-4 to about zero over the 285 minutes.
+- Logged loss stayed between about 0.055 and 0.060 (single-batch values), so the decay did not clearly lower the loss. It ended with the learning rate near zero.
+- Final grid: `samples/cifar10_grid_step160k_g3.png` (50 DDIM steps, guidance 3, 8 per class).
+- Honest description: compared with the 117k guidance-3 grid, more cells look like objects. Horse silhouettes are clearer, several automobiles and trucks are recognisable as vehicles, and some ship cells look like boats on water. Many cells are still blurry blobs or noise, and some classes are confused with each other. This is the best grid from the run, but it is still not a reliable CIFAR-10 generator.
