@@ -26,3 +26,10 @@
 - About 9,400 steps at batch 32 is roughly 6 epochs. Diffusion models on CIFAR-10 usually need hundreds of thousands of steps.
 - Intermediate sample grids were written at steps 2000, 4000, 6000, 8000 and 9394 (in `checkpoints_image/`, not committed).
 - No FID or other quantitative evaluation was run.
+
+## Resumed run (overnight, to step 117,066)
+- Resumed from the step-9,394 checkpoint with the same settings, run for 745 minutes on CPU, ending at **117,066 steps** (about 2.2 steps/s on average, with slowdowns to about 1.9 steps/s).
+- Logged loss over the resumed run stayed between about 0.055 and 0.066 (single-batch values). It did not clearly fall further after about 20k steps, so more steps alone did not lower the loss.
+- Final grid: `samples/cifar10_grid_step117k.png` (same sampling settings: 50 DDIM steps, guidance 2, 8 per class).
+- Honest description: compared with the 9.4k grid, several cells now show clearer silhouettes. Some look like vehicles (red and blue cars or trucks in the automobile and truck rows), and some look like animal shapes on green backgrounds, which could be horses or deer. Most cells are still textured noise or colour fields. The classes are still not reliable: an animal-looking silhouette does not reliably land in the animal rows. This is a partial improvement, not a working CIFAR-10 generator.
+- Checkpoints are committed hourly to `cifar10/checkpoints/last.pt` at the user's request (each ~20 MB; the git history is now several hundred MB).
