@@ -30,9 +30,9 @@ Trained with `diffusion/train_image.py` on `data_mnist/mnist_train.npz` (60k ima
 | EMA | 0.999 (sampling uses EMA weights) |
 | Horizontal flips | off (`--flip 0`; mirroring digits would change their class) |
 | Label dropout for guidance | 0.1 (default) |
-| Time limit | 100 min wall clock (stopped by the limit, not by the step count) |
-| Training steps | **8,840** (about 1.5 steps/s on the shared CPU) |
-| Final training loss (mean over last 100 steps) | 0.040 |
+| Time limit | 100 min wall clock, then resumed for 50 more min (both stopped by the limit, not by the step count) |
+| Training steps | **13,601** total: 8,840 (first 100-min run) + 4,761 (resumed for 50 min) |
+| Final training loss (mean over last 100 steps) | 0.039 (was 0.040 at 8,840 steps) |
 | Checkpoint | `checkpoints_mnist/last.pt` (not committed) |
 
 ### Samples
@@ -42,37 +42,40 @@ DDIM, 50 steps, classifier-free guidance scale 2, seed 0.
 
 ![MNIST samples](samples/mnist_grid_10x8.png)
 
-File: `mnist/samples/mnist_grid_10x8.png`
+File: `mnist/samples/mnist_grid_10x8.png` (now at 13,601 steps; the 8,840-step grid is replaced)
 
 ### Scores from the classifier (80 samples)
 
 Scored with the classifier from section 1 (`mnist/score_samples.py`).
 
-| Metric | Value |
-|---|---|
-| Fraction predicted as the requested class | **85.0%** (68 of 80) |
-| Mean max-probability | **0.943** |
-| Mean probability of the requested class | 0.824 |
+| Metric | 8,840 steps | 13,601 steps |
+|---|---|---|
+| Fraction predicted as the requested class | 85.0% (68 of 80) | **92.5%** (74 of 80) |
+| Mean max-probability | 0.943 | **0.954** |
+| Mean probability of the requested class | 0.824 | 0.880 |
 
-Per class (fraction predicted as the requested class / mean max-probability):
+Per class, match rate at 8,840 → 13,601 steps:
 
 | Class | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Match | 0.75 | 0.875 | 0.875 | 0.875 | 1.00 | 0.75 | 1.00 | 0.75 | 1.00 | 0.625 |
-| Max-prob | 0.884 | 0.887 | 0.915 | 0.974 | 0.938 | 0.954 | 0.969 | 0.966 | 0.983 | 0.964 |
+| Match, 8,840 | 0.75 | 0.875 | 0.875 | 0.875 | 1.00 | 0.75 | 1.00 | 0.75 | 1.00 | 0.625 |
+| Match, 13,601 | 0.875 | 1.00 | 1.00 | 0.875 | 1.00 | 0.875 | 1.00 | 0.875 | 1.00 | 0.75 |
+| Max-prob, 8,840 | 0.884 | 0.887 | 0.915 | 0.974 | 0.938 | 0.954 | 0.969 | 0.966 | 0.983 | 0.964 |
+| Max-prob, 13,601 | 0.963 | 0.951 | 0.960 | 0.974 | 0.950 | 0.948 | 0.954 | 0.888 | 0.978 | 0.974 |
 
-Raw numbers: `mnist/samples/mnist_scores.json`.
+Raw numbers: `mnist/samples/mnist_scores.json` (13,601 steps). The 8,840-step file is kept as
+`mnist/samples/mnist_scores_step8840.json`.
 
 ### Caveats
 
-- 8.8k steps is short for a diffusion model. The samples are recognisable, but some are
-  malformed, which is what the 85% match rate reflects. The 9s and 0s are weakest.
+- 13.6k steps is still short for a diffusion model. The samples are recognisable; the
+  remaining misses are mostly on 0, 3, 5, 7 and 9. Class 9 is weakest at 0.75.
 - The classifier is very confident on the samples (mean max-probability 0.94). That
   confidence says the classifier sees a digit-like shape, not that the sample is
   correct. The match rate is the more useful number.
 - 80 samples is a small sample. The per-class numbers move by about 0.125 per error.
 - Only one seed and one guidance scale were run. No guidance sweep was done.
-- The training log is outside the repo (`/tmp/claude-0/s/826204656147/scratchpad/logs/train_mnist_diffusion.log`).
+- The training logs are outside the repo (`/tmp/claude-0/s/826204656147/scratchpad/logs/train_mnist_diffusion.log` and `..._resume.log`).
 
 ## Reproduce
 
@@ -83,6 +86,10 @@ python3 -m mnist.classifier eval
 python3 -m diffusion.train_image --data data_mnist/mnist_train.npz --out checkpoints_mnist \
   --ch 32 --ch_mult 1,2 --attn_res 14 --batch 64 --lr 5e-4 --warmup 200 --ema 0.999 \
   --flip 0 --minutes 100 --sample_every 2000 --ckpt_every 500
+# resume for 50 more minutes (13,601 steps total)
+python3 -m diffusion.train_image --resume checkpoints_mnist/last.pt --data data_mnist/mnist_train.npz --out checkpoints_mnist \
+  --ch 32 --ch_mult 1,2 --attn_res 14 --batch 64 --lr 5e-4 --warmup 200 --ema 0.999 \
+  --flip 0 --minutes 50 --sample_every 2000 --ckpt_every 500
 python3 -m diffusion.sample_image --ckpt checkpoints_mnist/last.pt --out mnist/samples/mnist_grid_10x8.png \
   --per_class 8 --steps 50 --guidance 2 --raw_out samples_raw.npz
 python3 -m mnist.score_samples --samples samples_raw.npz --json_out mnist/samples/mnist_scores.json
