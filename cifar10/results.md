@@ -39,3 +39,11 @@
 - Logged loss stayed between about 0.055 and 0.060 (single-batch values), so the decay did not clearly lower the loss. It ended with the learning rate near zero.
 - Final grid: `samples/cifar10_grid_step160k_g3.png` (50 DDIM steps, guidance 3, 8 per class).
 - Honest description: compared with the 117k guidance-3 grid, more cells look like objects. Horse silhouettes are clearer, several automobiles and trucks are recognisable as vehicles, and some ship cells look like boats on water. Many cells are still blurry blobs or noise, and some classes are confused with each other. This is the best grid from the run, but it is still not a reliable CIFAR-10 generator.
+
+## v2 run (64 channels, min-SNR γ=5, EMA 0.9999, cosine LR decay), to step 35,063
+- Fresh start, 6.48M parameters, batch 32, LR 5e-4 with the decay ending near zero. Dropout 0.1 (default; v2 did not set it to 0).
+- Ran 14h, stopped at a 7am PST limit. The run was restarted from checkpoints at steps 5,000 and 19,000 after container restarts and a deliberate end-time change; the restarts lost about 200 steps each time.
+- Logged loss stayed between about 0.024 and 0.028 (single-batch values). Min-SNR weighting changes the loss scale, so it can't be compared directly with the earlier runs. The learning rate reached about zero by the end.
+- Final grid: `samples/cifar10_grid_v2_step35k_g3.png` (50 DDIM steps, guidance 3, 8 per class).
+- Honest description: this is the best grid from any run. Most rows show recognisable objects: airplanes against sky, cars and trucks, birds, cats, deer, dogs, frogs, horses, and boats on water. Some cells are still soft or blurry, and a few classes are confused with neighbours, but the shapes read as the right kind of object.
+- Caveat: this run changed several things at once (wider model, min-SNR, EMA, decay, and more steps relative to run 1), so the gain can't be attributed to any one of them. One grid is also a single draw.
