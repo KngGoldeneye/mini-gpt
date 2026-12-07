@@ -23,6 +23,7 @@ scratch_lemhand/
 # diffusion (image and video models)
 data_image/
 checkpoints_image/
+checkpoints_image_v2/
 data_video/
 checkpoints_video/
 logs_*.txt
