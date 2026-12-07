@@ -41,6 +41,7 @@ def parse_args():
     ap.add_argument("--warmup", type=int, default=1000)
     ap.add_argument("--steps", type=int, default=100000)
     ap.add_argument("--resume_dropout", type=float, default=None, help="override dropout when resuming (the checkpoint stores the old value)")
+    ap.add_argument("--min_snr", type=float, default=0.0, help="min-SNR loss weighting gamma (0 = off; 5 is typical)")
     ap.add_argument("--decay", action="store_true", help="cosine-decay the learning rate to zero by the --minutes limit")
     ap.add_argument("--minutes", type=float, default=0, help="stop after this many wall-clock minutes (0 = no limit); saves a checkpoint")
     ap.add_argument("--ema", type=float, default=0.9999)
@@ -152,7 +153,7 @@ def main():
             g["lr"] = lr
 
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
-            loss = diffusion.loss(model, x, y)
+            loss = diffusion.loss(model, x, y, min_snr_gamma=args.min_snr)
         optim.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(optim)

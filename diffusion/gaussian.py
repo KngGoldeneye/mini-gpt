@@ -40,12 +40,22 @@ class Diffusion:
         b = self.sqrt_1mab[t][:, None, None, None]
         return a * x0 + b * noise
 
-    def loss(self, model, x0, y):
-        """Mean squared error between the true and predicted noise."""
+    def loss(self, model, x0, y, min_snr_gamma=0.0):
+        """Mean squared error between the true and predicted noise.
+
+        min_snr_gamma > 0 turns on min-SNR weighting (Hang et al. 2023): each sample's
+        error is weighted by min(SNR, gamma) / SNR, which stops low-noise steps from
+        dominating the gradient.
+        """
         t = torch.randint(0, self.T, (x0.shape[0],), device=x0.device)
         noise = torch.randn_like(x0)
         pred = model(self.q_sample(x0, t, noise), t, y)
-        return torch.mean((pred.float() - noise.float()) ** 2)
+        err = ((pred.float() - noise.float()) ** 2).flatten(1).mean(1)
+        if min_snr_gamma > 0:
+            ab = self.alpha_bar[t]
+            snr = ab / (1 - ab).clamp(min=1e-8)
+            err = err * (snr.clamp(max=min_snr_gamma) / snr.clamp(min=1e-8))
+        return err.mean()
 
     @torch.no_grad()
     def sample(self, model, y, shape, steps=50, eta=0.0, guidance=1.5, generator=None):
