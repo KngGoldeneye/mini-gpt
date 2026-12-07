@@ -1,0 +1,58 @@
+{
+  "n": 500,
+  "match_rate": 0.928,
+  "mean_max_prob": 0.9620646834373474,
+  "mean_prob_of_requested_class": 0.8954020738601685,
+  "per_class": {
+    "0": {
+      "n": 50,
+      "match_rate": 0.94,
+      "mean_max_prob": 0.9470473527908325
+    },
+    "1": {
+      "n": 50,
+      "match_rate": 0.94,
+      "mean_max_prob": 0.9429971575737
+    },
+    "2": {
+      "n": 50,
+      "match_rate": 0.96,
+      "mean_max_prob": 0.9624207019805908
+    },
+    "3": {
+      "n": 50,
+      "match_rate": 0.9,
+      "mean_max_prob": 0.9702815413475037
+    },
+    "4": {
+      "n": 50,
+      "match_rate": 0.9,
+      "mean_max_prob": 0.9628920555114746
+    },
+    "5": {
+      "n": 50,
+      "match_rate": 0.94,
+      "mean_max_prob": 0.9745412468910217
+    },
+    "6": {
+      "n": 50,
+      "match_rate": 0.9,
+      "mean_max_prob": 0.968414843082428
+    },
+    "7": {
+      "n": 50,
+      "match_rate": 0.92,
+      "mean_max_prob": 0.9530705809593201
+    },
+    "8": {
+      "n": 50,
+      "match_rate": 1.0,
+      "mean_max_prob": 0.9786521196365356
+    },
+    "9": {
+      "n": 50,
+      "match_rate": 0.88,
+      "mean_max_prob": 0.9603299498558044
+    }
+  }
+}
