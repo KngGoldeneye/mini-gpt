@@ -739,7 +739,7 @@ async function sendOnnx(text) {
 // Which models are on the server? A model is "coming soon" until web/<prefix>.json exists.
 async function probe() {
   await Promise.all(MODELS.map(async (e) => {
-    if (e.engine === "onnx") { available.set(e.id, true); return; }   // no files on the server; checked when picked
+    if (e.engine === "onnx" || e.link) { available.set(e.id, true); return; }   // no files on the server; checked when picked
     try {
       const r = await fetch(`web/${e.prefix}.json`, { method: "HEAD", cache: "no-cache" });
       available.set(e.id, r.ok);
@@ -1052,7 +1052,15 @@ els.step.addEventListener("click", () => run(1));
 els.stop.addEventListener("click", () => { S.stopReq = true; });
 els.prompt.addEventListener("input", renderPromptChips);
 els.qaWrap.addEventListener("change", renderPromptChips);
-els.modelSelect.addEventListener("change", () => switchTo(els.modelSelect.value));
+els.modelSelect.addEventListener("change", () => {
+  const picked = MODELS.find((e) => e.id === els.modelSelect.value);
+  if (picked?.link) {                                   // a demo page, not a text model
+    els.modelSelect.value = current?.id ?? DEFAULT_MODEL;
+    location.href = picked.link;
+    return;
+  }
+  switchTo(els.modelSelect.value);
+});
 window.addEventListener("hashchange", () => {
   const id = (location.hash.match(/model=([\w-]+)/) || [])[1];
   if (id && id !== current?.id) switchTo(id);
