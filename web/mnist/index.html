@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniDigit: diffusion digits in your browser</title>
+<style>
+  :root { --bg: #fbfaf7; --fg: #1d1d1b; --muted: #6b6a66; --line: #d9d6cf; --accent: #2f5fa6; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #161615; --fg: #ecebe7; --muted: #9b9a94; --line: #3a3a37; --accent: #7fa6e6; }
+  }
+  :root[data-theme="dark"] { --bg: #161615; --fg: #ecebe7; --muted: #9b9a94; --line: #3a3a37; --accent: #7fa6e6; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; }
+  .digits { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 20px; }
+  button.digit { font: inherit; font-size: 1.2rem; padding: 12px 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
+  button.digit:hover:not(:disabled) { border-color: var(--accent); }
+  button.digit:disabled { opacity: 0.5; cursor: wait; }
+  .stage { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+  canvas { width: 224px; height: 224px; image-rendering: pixelated; border: 1px solid var(--line); background: #000; }
+  .info { flex: 1; min-width: 200px; }
+  .status { color: var(--muted); min-height: 1.5em; }
+  .verdict { font-size: 1.1rem; margin: 6px 0; }
+  .controls { display: flex; gap: 16px; flex-wrap: wrap; margin: 20px 0 8px; color: var(--muted); font-size: 0.95rem; }
+  select { font: inherit; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+  details { margin-top: 28px; color: var(--muted); font-size: 0.95rem; }
+  details p { margin: 8px 0; }
+  code { font-size: 0.9em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MiniDigit</h1>
+  <p class="lead">Pick a digit. A small diffusion model draws it from noise, then a digit classifier reads the drawing back.</p>
+
+  <div class="digits" id="digits"></div>
+
+  <div class="stage">
+    <canvas id="out" width="28" height="28" aria-label="generated digit"></canvas>
+    <div class="info">
+      <div class="verdict" id="verdict">Pick a digit to start.</div>
+      <div class="status" id="status">Loading model (about 6 MB)…</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <label>Steps
+      <select id="steps">
+        <option value="20">20 (faster, about 87% match)</option>
+        <option value="50" selected>50 (default, about 93% match)</option>
+      </select>
+    </label>
+    <label>Guidance
+      <select id="guidance">
+        <option value="2">2</option>
+        <option value="3" selected>3</option>
+        <option value="4">4</option>
+      </select>
+    </label>
+  </div>
+
+  <details>
+    <summary>About this model</summary>
+    <p>A class-conditional DDIM diffusion model with a 1.0M-parameter U-Net, trained on the 60,000 MNIST training images for 14,500 steps on a CPU.
+    Guidance sets how strongly the picture follows the chosen digit. The classifier is a small CNN with 99.56% accuracy on the MNIST test set.</p>
+    <p>On 500 samples from the 14,500-step checkpoint, the classifier agreed with the requested digit about 93% of the time at guidance 3 and 4 (92% at guidance 2). Samples are not always clean. The model runs in your browser, so nothing is sent anywhere.</p>
+    <p>The model code is in <code>web/mnist/engine.js</code>, checked against PyTorch by <code>tests/mnist_parity.mjs</code>. Training and scoring: <code>diffusion/train_image.py</code>, <code>mnist/</code>.</p>
+  </details>
+</main>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const digitsEl = $("digits"), out = $("out"), ctx = out.getContext("2d");
+  const statusEl = $("status"), verdictEl = $("verdict");
+  let busy = false, seed = 1;
+
+  const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  const setStatus = (t) => { statusEl.textContent = t; };
+
+  for (let d = 0; d < 10; d++) {
+    const b = document.createElement("button");
+    b.className = "digit";
+    b.textContent = d;
+    b.disabled = true;
+    b.addEventListener("click", () => generate(d));
+    digitsEl.appendChild(b);
+  }
+
+  function draw(pixels) {
+    const img = ctx.createImageData(28, 28);
+    for (let i = 0; i < 784; i++) {
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = pixels[i];
+      img.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function generate(label) {
+    if (busy) return;
+    busy = true;
+    document.querySelectorAll("button.digit").forEach((b) => (b.disabled = true));
+    seed += 1;
+    const steps = Number($("steps").value), guidance = Number($("guidance").value);
+    setStatus(`Drawing a ${label}… step 0 of ${steps}`);
+    worker.postMessage({ label, steps, guidance, seed });
+  }
+
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "ready") {
+      document.querySelectorAll("button.digit").forEach((b) => (b.disabled = false));
+      setStatus("Ready. Pick a digit.");
+    } else if (m.type === "progress") {
+      setStatus(`Drawing… step ${m.done} of ${m.total}`);
+    } else if (m.type === "result") {
+      draw(m.pixels);
+      const top = m.probs.indexOf(Math.max(...m.probs));
+      const p = m.probs[top];
+      const want = m.label;
+      verdictEl.textContent = top === want
+        ? `The classifier reads this as a ${top} (${Math.round(p * 100)}% sure).`
+        : `You asked for a ${want}; the classifier reads it as a ${top} (${Math.round(p * 100)}% sure).`;
+      setStatus(`Drawn in ${(m.ms / 1000).toFixed(1)} s. Click a digit for another.`);
+      busy = false;
+      document.querySelectorAll("button.digit").forEach((b) => (b.disabled = false));
+    } else if (m.type === "error") {
+      busy = false;
+      setStatus("Something went wrong: " + m.message);
+      document.querySelectorAll("button.digit").forEach((b) => (b.disabled = false));
+    }
+  };
+  worker.onerror = (e) => { setStatus("Could not start the model: " + (e.message || "worker error")); };
+</script>
+</body>
+</html>
