@@ -70,13 +70,14 @@
   </details>
 </main>
 <script type="module">
+  import { Sampler } from "./sampler.js";
   const $ = (id) => document.getElementById(id);
   const digitsEl = $("digits"), out = $("out"), ctx = out.getContext("2d");
   const statusEl = $("status"), verdictEl = $("verdict");
   let busy = false, seed = 1;
-
-  const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   const setStatus = (t) => { statusEl.textContent = t; };
+  const digitButtons = () => document.querySelectorAll("button.digit");
+  const setButtons = (enabled) => digitButtons().forEach((b) => (b.disabled = !enabled));
 
   for (let d = 0; d < 10; d++) {
     const b = document.createElement("button");
@@ -96,41 +97,37 @@
     ctx.putImageData(img, 0, 0);
   }
 
-  function generate(label) {
+  const sampler = new Sampler();
+  sampler.init().then(
+    () => { setButtons(true); setStatus("Ready. Pick a digit."); },
+    (err) => setStatus("Could not load the model: " + err.message)
+  );
+
+  async function generate(label) {
     if (busy) return;
     busy = true;
-    document.querySelectorAll("button.digit").forEach((b) => (b.disabled = true));
+    setButtons(false);
     seed += 1;
     const steps = Number($("steps").value), guidance = Number($("guidance").value);
     setStatus(`Drawing a ${label}… step 0 of ${steps}`);
-    worker.postMessage({ label, steps, guidance, seed });
-  }
-
-  worker.onmessage = (e) => {
-    const m = e.data;
-    if (m.type === "ready") {
-      document.querySelectorAll("button.digit").forEach((b) => (b.disabled = false));
-      setStatus("Ready. Pick a digit.");
-    } else if (m.type === "progress") {
-      setStatus(`Drawing… step ${m.done} of ${m.total}`);
-    } else if (m.type === "result") {
-      draw(m.pixels);
-      const top = m.probs.indexOf(Math.max(...m.probs));
-      const p = m.probs[top];
-      const want = m.label;
-      verdictEl.textContent = top === want
+    try {
+      const r = await sampler.generate(label, steps, guidance, seed, (done, total) => {
+        setStatus(`Drawing a ${label}… step ${done} of ${total}`);
+      });
+      draw(r.pixels);
+      const top = r.probs.indexOf(Math.max(...r.probs));
+      const p = r.probs[top];
+      verdictEl.textContent = top === label
         ? `The classifier reads this as a ${top} (${Math.round(p * 100)}% sure).`
-        : `You asked for a ${want}; the classifier reads it as a ${top} (${Math.round(p * 100)}% sure).`;
-      setStatus(`Drawn in ${(m.ms / 1000).toFixed(1)} s. Click a digit for another.`);
+        : `You asked for a ${label}; the classifier reads it as a ${top} (${Math.round(p * 100)}% sure).`;
+      setStatus(`Drawn in ${(r.ms / 1000).toFixed(1)} s. Click a digit for another.`);
+    } catch (err) {
+      setStatus("Something went wrong: " + err.message);
+    } finally {
       busy = false;
-      document.querySelectorAll("button.digit").forEach((b) => (b.disabled = false));
-    } else if (m.type === "error") {
-      busy = false;
-      setStatus("Something went wrong: " + m.message);
-      document.querySelectorAll("button.digit").forEach((b) => (b.disabled = false));
+      setButtons(true);
     }
-  };
-  worker.onerror = (e) => { setStatus("Could not start the model: " + (e.message || "worker error")); };
+  }
 </script>
 </body>
 </html>

@@ -31,7 +31,9 @@ const en = unetForward(U, xs, 28, ref.unet_t, U.meta.model_cfg.num_classes);
 check("U-Net eps, null label", maxDiff(en, ref.unet_eps_null.slice(0, 784)));
 console.log(`one U-Net forward: ${single.toFixed(0)} ms`);
 
-const samples = ddimSample(U, Float32Array.from(ref.sample_x), ref.sample_labels, ref.sample_guidance, 50);
+const sampled = [0, 1].map((n) => ddimSample(U, Float32Array.from(ref.sample_x).subarray(n * 784, (n + 1) * 784), ref.sample_labels[n], ref.sample_guidance, 50));
+const samples = new Float32Array(1568);
+sampled.forEach((a, n) => samples.set(a, n * 784));
 check("full 50-step DDIM sample, 2 images", maxDiff(samples, Float32Array.from(ref.sample_out)));
 
 const C = load("classifier");

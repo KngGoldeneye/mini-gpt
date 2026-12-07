@@ -26,31 +26,34 @@ export function fromBuffer(meta, buf) {
 function conv2d(x, cin, H, W, w, b, stride = 1) {
   const [cout, , k] = w.shape;
   const pad = k === 3 ? 1 : 0;
-  const Ho = Math.floor((H + 2 * pad - k) / stride) + 1;
-  const Wo = Math.floor((W + 2 * pad - k) / stride) + 1;
+  const Hp = H + 2 * pad, Wp = W + 2 * pad;
+  const Ho = Math.floor((Hp - k) / stride) + 1;
+  const Wo = Math.floor((Wp - k) / stride) + 1;
+  // zero-padded copy of the input, so the inner loop needs no bounds checks
+  const xp = new Float32Array(cin * Hp * Wp);
+  for (let c = 0; c < cin; c++) {
+    for (let y = 0; y < H; y++) {
+      const src = c * H * W + y * W, dst = c * Hp * Wp + (y + pad) * Wp + pad;
+      for (let xx = 0; xx < W; xx++) xp[dst + xx] = x[src + xx];
+    }
+  }
+  const taps = cin * k * k;
+  const offs = new Int32Array(taps);
+  let q = 0;
+  for (let ic = 0; ic < cin; ic++)
+    for (let ky = 0; ky < k; ky++)
+      for (let kx = 0; kx < k; kx++) offs[q++] = ic * Hp * Wp + ky * Wp + kx;
   const out = new Float32Array(cout * Ho * Wo);
   const wd = w.data;
   for (let oc = 0; oc < cout; oc++) {
-    const ob = oc * Ho * Wo;
-    if (b) out.fill(b.data[oc], ob, ob + Ho * Wo);
-    for (let ic = 0; ic < cin; ic++) {
-      const xb = ic * H * W;
-      for (let ky = 0; ky < k; ky++) {
-        for (let kx = 0; kx < k; kx++) {
-          const wv = wd[((oc * cin + ic) * k + ky) * k + kx];
-          if (wv === 0) continue;
-          // output columns whose input column ix = ox*stride - pad + kx lies in [0, W)
-          const oxLo = Math.max(0, Math.ceil((pad - kx) / stride));
-          const oxHi = Math.min(Wo - 1, Math.floor((W - 1 + pad - kx) / stride));
-          for (let oy = 0; oy < Ho; oy++) {
-            const iy = oy * stride - pad + ky;
-            if (iy < 0 || iy >= H) continue;
-            const ro = ob + oy * Wo, ri = xb + iy * W;
-            for (let ox = oxLo; ox <= oxHi; ox++) {
-              out[ro + ox] += wv * x[ri + ox * stride - pad + kx];
-            }
-          }
-        }
+    const wb = oc * taps, ob = oc * Ho * Wo, bias = b ? b.data[oc] : 0;
+    for (let oy = 0; oy < Ho; oy++) {
+      const rowBase = oy * stride * Wp, orow = ob + oy * Wo;
+      for (let ox = 0; ox < Wo; ox++) {
+        const pos = rowBase + ox * stride;
+        let acc = bias;
+        for (let t = 0; t < taps; t++) acc += wd[wb + t] * xp[pos + offs[t]];
+        out[orow + ox] = acc;
       }
     }
   }
@@ -217,42 +220,40 @@ export function unetForward(M, x, H0, t, y) {
 }
 
 // ---------------------------------------------------------------- DDIM sampler with classifier-free guidance
-// x0: initial noise (N*1*28*28 floats), labels: one class per image. Returns images in [-1, 1].
-export function ddimSample(M, noise, labels, guidance, steps, onStep) {
-  const { alpha_bar: ab, model_cfg: cfg } = M.meta;
+// Schedule for a step count, from the export (web/mnist/diffusion.json).
+export function schedule(M, steps) {
   const ts = M.meta.ts_by_steps[String(steps)];
   if (!ts) throw new Error("no DDIM schedule for " + steps + " steps");
-  const nullLabel = cfg.num_classes;
-  const size = cfg.in_ch * cfg.img_size * cfg.img_size;
-  const out = new Float32Array(noise.length);
-  for (let n = 0; n < labels.length; n++) {
-    let x = noise.slice(n * size, (n + 1) * size);
-    for (let i = 0; i < steps; i++) {
-      const tc = ts[i];
-      const abT = ab[tc];
-      const abPrev = i + 1 < steps ? ab[ts[i + 1]] : 1.0;
-      const epsC = unetForward(M, x, cfg.img_size, tc, labels[n]);
-      let eps = epsC;
-      if (guidance !== 1.0) {
-        const epsU = unetForward(M, x, cfg.img_size, tc, nullLabel);
-        eps = new Float32Array(size);
-        for (let k = 0; k < size; k++) eps[k] = epsU[k] + guidance * (epsC[k] - epsU[k]);
-      }
-      const sa = Math.sqrt(abT), sb = Math.sqrt(1 - abT);
-      const x0 = new Float32Array(size);
-      for (let k = 0; k < size; k++) x0[k] = Math.min(1, Math.max(-1, (x[k] - sb * eps[k]) / sa));
-      const eps2 = new Float32Array(size);
-      for (let k = 0; k < size; k++) eps2[k] = (x[k] - sa * x0[k]) / sb;
-      const dirScale = Math.sqrt(Math.max(0, 1 - abPrev));
-      const sp = Math.sqrt(abPrev);
-      const next = new Float32Array(size);
-      for (let k = 0; k < size; k++) next[k] = sp * x0[k] + dirScale * eps2[k];
-      x = next;
-      if (onStep) onStep(n, i);
-    }
-    for (let k = 0; k < size; k++) out[n * size + k] = Math.min(1, Math.max(-1, x[k]));
+  return ts;
+}
+
+// One DDIM update: x_t and the two noise predictions -> x_{t-1}. Mirrors Diffusion.sample (eta = 0).
+export function ddimStep(M, x, epsC, epsU, guidance, ts, i) {
+  const ab = M.meta.alpha_bar, size = x.length, steps = ts.length;
+  const abT = ab[ts[i]];
+  const abPrev = i + 1 < steps ? ab[ts[i + 1]] : 1.0;
+  const sa = Math.sqrt(abT), sb = Math.sqrt(1 - abT);
+  const eps = new Float32Array(size);
+  for (let k = 0; k < size; k++) eps[k] = epsU ? epsU[k] + guidance * (epsC[k] - epsU[k]) : epsC[k];
+  const x0 = new Float32Array(size), eps2 = new Float32Array(size), next = new Float32Array(size);
+  for (let k = 0; k < size; k++) x0[k] = Math.min(1, Math.max(-1, (x[k] - sb * eps[k]) / sa));
+  for (let k = 0; k < size; k++) eps2[k] = (x[k] - sa * x0[k]) / sb;
+  const dirScale = Math.sqrt(Math.max(0, 1 - abPrev)), sp = Math.sqrt(abPrev);
+  for (let k = 0; k < size; k++) next[k] = sp * x0[k] + dirScale * eps2[k];
+  return next;
+}
+
+// Full sampler for one image, single thread. x0: initial noise, returns an image in [-1, 1].
+export function ddimSample(M, noise, label, guidance, steps, onStep) {
+  const cfg = M.meta.model_cfg, ts = schedule(M, steps), size = noise.length;
+  let x = noise.slice(0, size);
+  for (let i = 0; i < steps; i++) {
+    const epsC = unetForward(M, x, cfg.img_size, ts[i], label);
+    const epsU = guidance !== 1.0 ? unetForward(M, x, cfg.img_size, ts[i], cfg.num_classes) : null;
+    x = ddimStep(M, x, epsC, epsU, guidance, ts, i);
+    if (onStep) onStep(i);
   }
-  return out;
+  return Float32Array.from(x, (v) => Math.min(1, Math.max(-1, v)));
 }
 
 // ---------------------------------------------------------------- classifier
