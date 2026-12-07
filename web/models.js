@@ -292,6 +292,14 @@ export const MODELS = [
     ],
     defaults: { temperature: 0.7, topK: 30, topP: 1, repetitionPenalty: 1, maxNew: 150 },
   },
+  // A demo page rather than a text model: picking it opens the page (web/mnist/) instead of loading weights.
+  {
+    id: "mnist_diffusion",
+    link: "web/mnist/",                 // relative to the site root
+    name: "MNIST Diffusion",
+    label: "MNIST Diffusion — draw digits (demo page)",
+    tagline: "A diffusion model that draws handwritten digits from noise, then a classifier reads them back. Type a number to draw each digit.",
+  },
 ];
 
 export const DEFAULT_MODEL = "v3_plus";
