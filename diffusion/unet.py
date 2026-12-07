@@ -23,6 +23,7 @@ class UNetConfig:
     attn_res: tuple = (16,)
     dropout: float = 0.1
     num_classes: int = 10
+    cond_dim: int = 0  # >0: condition on a float vector (e.g. a caption embedding) instead of a class index
 
     def to_dict(self):
         d = asdict(self)
@@ -107,7 +108,10 @@ class UNet(nn.Module):
         emb_dim = 4 * ch
         self.ch = ch
         self.time_mlp = nn.Sequential(nn.Linear(ch, emb_dim), nn.SiLU(), nn.Linear(emb_dim, emb_dim))
-        self.class_emb = nn.Embedding(cfg.num_classes + 1, emb_dim)
+        if cfg.cond_dim > 0:
+            self.cond_proj = nn.Linear(cfg.cond_dim, emb_dim)
+        else:
+            self.class_emb = nn.Embedding(cfg.num_classes + 1, emb_dim)
         self.conv_in = nn.Conv2d(cfg.in_ch, ch, 3, padding=1)
 
         # Encoder. Track the channel count of every skip connection.
@@ -155,7 +159,8 @@ class UNet(nn.Module):
         nn.init.zeros_(self.conv_out.bias)
 
     def forward(self, x, t, y):
-        emb = self.time_mlp(timestep_embedding(t, self.ch)) + self.class_emb(y)
+        cond = self.cond_proj(y) if self.cfg.cond_dim > 0 else self.class_emb(y)
+        emb = self.time_mlp(timestep_embedding(t, self.ch)) + cond
         h = self.conv_in(x)
         hs = [h]
         for level in self.down:

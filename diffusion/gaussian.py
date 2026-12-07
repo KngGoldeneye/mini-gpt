@@ -48,13 +48,15 @@ class Diffusion:
         return torch.mean((pred.float() - noise.float()) ** 2)
 
     @torch.no_grad()
-    def sample(self, model, y, shape, steps=50, eta=0.0, guidance=1.5, generator=None):
-        """DDIM sampling. y: (B,) class labels. Use model.cfg.num_classes for the null label."""
+    def sample(self, model, y, shape, steps=50, eta=0.0, guidance=1.5, generator=None, null_y=None):
+        """DDIM sampling. y: (B,) class labels, or a conditioning tensor such as caption tokens.
+        null_y is the "no condition" value for guidance; by default the null class label."""
         device = self.device
-        null = model.cfg.num_classes
+        if null_y is None:
+            null_y = torch.full_like(y, model.cfg.num_classes)
         x = torch.randn(shape, device=device, generator=generator)
         ts = torch.linspace(self.T - 1, 0, steps, device=device).round().long()
-        y_null = torch.full_like(y, null)
+        y_null = null_y
         use_cfg = guidance != 1.0
 
         for i, t_cur in enumerate(ts):
