@@ -28,3 +28,5 @@ checkpoints_video/
 logs_*.txt
 data_text_video/
 checkpoints_text_video*/
+data_audio/
+checkpoints_audio*/
